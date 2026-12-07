@@ -16,7 +16,7 @@ object Dependencies {
 
     // --- HTTP ---
     val http4s      = "0.23.39"
-    val http4sNetty = "0.7.4"
+    val http4sNetty = "0.7.5"
     val netty       = "4.2.21.Final"
     val sttp4       = "4.0.25"
     val tapir       = "1.13.18"
@@ -28,8 +28,8 @@ object Dependencies {
     // --- FP ---
     val catsEffect      = "3.7.1"
     val fs2             = "3.16.0"
-    val fs2Kafka        = "4.2.1"
-    val chimney         = "2.1.1"
+    val fs2Kafka        = "4.3.0"
+    val chimney         = "2.1.2"
     val iron            = "3.4.1"
     val hedgehog        = "0.13.0"
     val scalacheck      = "1.20.0"
@@ -49,8 +49,8 @@ object Dependencies {
     val bouncycastle     = "1.84"
     val password4j       = "1.8.4"
     val auth0            = "4.6.2"
-    val nimbusJoseJwt    = "10.10"
-    val nimbusOauth2Oidc = "11.39"
+    val nimbusJoseJwt    = "10.11"
+    val nimbusOauth2Oidc = "11.39.1"
     val vault            = "5.1.0"
 
     // --- Logging ---

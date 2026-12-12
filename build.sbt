@@ -10,7 +10,6 @@ ThisBuild / scalacOptions := Seq(
   "-deprecation",
   "-feature",
   "-unchecked",
-  "-java-output-version:21",
   "-Werror",
   "-Wunused:all",
   "-Wvalue-discard",

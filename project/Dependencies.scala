@@ -49,7 +49,7 @@ object Dependencies {
     val bouncycastle     = "1.84"
     val password4j       = "1.8.4"
     val auth0            = "4.6.2"
-    val nimbusJoseJwt    = "10.11"
+    val nimbusJoseJwt    = "10.11.1"
     val nimbusOauth2Oidc = "11.39.1"
     val vault            = "5.1.0"
 
@@ -62,7 +62,7 @@ object Dependencies {
     val caffeine = "3.3.1"
 
     // --- Observability ---
-    val datadog = "2.62.0"
+    val datadog = "2.63.0"
     val kamon   = "2.7.7"
     val otel4s  = "1.2.0"
 

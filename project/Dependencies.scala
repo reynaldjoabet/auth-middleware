@@ -33,7 +33,7 @@ object Dependencies {
     val iron            = "3.4.1"
     val hedgehog        = "0.13.0"
     val scalacheck      = "1.20.0"
-    val munit           = "1.3.6"
+    val munit           = "1.3.7"
     val munitCatsEffect = "2.2.1"
 
     // --- DB ---
@@ -56,7 +56,7 @@ object Dependencies {
     // --- Logging ---
     val scribe  = "3.19.1"
     val slf4j   = "2.0.20"
-    val logback = "1.6.8"
+    val logback = "1.6.10"
 
     // --- Cache ---
     val caffeine = "3.3.1"
@@ -71,7 +71,7 @@ object Dependencies {
 
     // --- Cloud ---
     val awsV2         = "2.26.15"
-    val azureIdentity = "1.19.0"
+    val azureIdentity = "1.19.1"
     val azureKv       = "4.9.4"
 
   }

@@ -35,8 +35,8 @@ import skunk.implicits.*
   *   - spend proof `jti`s: `INSERT … SELECT … unnest($1, $2) ON CONFLICT DO UPDATE … WHERE expired
   *     RETURNING jti`. The `jti`s that come back were spent by this statement; the others were
   *     already spent. Atomic per key, like `SET NX`.
-  *   - consume nonces: `SELECT … ORDER BY nonce FOR UPDATE`, then `DELETE … RETURNING nonce`, in one
-  *     statement
+  *   - consume nonces: `SELECT … ORDER BY nonce FOR UPDATE`, then `DELETE … RETURNING nonce`, in
+  *     one statement
   *   - mint nonces: `INSERT … SELECT … unnest($1)`
   *
   * A key that appears twice in one batch is answered as two calls in a row would be: the first

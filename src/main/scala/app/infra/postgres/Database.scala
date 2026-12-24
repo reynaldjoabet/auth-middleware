@@ -65,17 +65,18 @@ object Database {
       ds: HikariDataSource,
       baselineOnMigrate: Boolean = false
   )(using F: Sync[F]): F[Unit] =
-    F.blocking(flyway(ds, baselineOnMigrate).migrate()).flatMap(result =>
-      F.delay(
-        log.info(
-          "Schema migration complete: {} migration(s) applied, schema version {}",
-          result.migrationsExecuted,
-          Option(result.targetSchemaVersion)
-            .orElse(Option(result.initialSchemaVersion))
-            .getOrElse("unknown")
+    F.blocking(flyway(ds, baselineOnMigrate).migrate())
+      .flatMap(result =>
+        F.delay(
+          log.info(
+            "Schema migration complete: {} migration(s) applied, schema version {}",
+            result.migrationsExecuted,
+            Option(result.targetSchemaVersion)
+              .orElse(Option(result.initialSchemaVersion))
+              .getOrElse("unknown")
+          )
         )
       )
-    )
 
   /**
     * For deployments that migrate in a step of their own (`migrate-on-start = false`): fails with

@@ -6,7 +6,6 @@ import scala.concurrent.duration.*
 import scala.util.Using
 
 import cats.effect.{IO, Resource}
-import cats.syntax.all.*
 
 import app.config.{DbConfig, Secret}
 import com.zaxxer.hikari.HikariDataSource

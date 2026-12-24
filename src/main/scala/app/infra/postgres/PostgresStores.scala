@@ -35,12 +35,14 @@ import skunk.implicits.*
   *   - spend proof `jti`s: `INSERT … SELECT … unnest($1, $2) ON CONFLICT DO UPDATE … WHERE expired
   *     RETURNING jti`. The `jti`s that come back were spent by this statement; the others were
   *     already spent. Atomic per key, like `SET NX`.
-  *   - consume nonces: `DELETE … WHERE nonce = ANY($1) AND expires_at > now() RETURNING nonce`
+  *   - consume nonces: `SELECT … ORDER BY nonce FOR UPDATE`, then `DELETE … RETURNING nonce`, in one
+  *     statement
   *   - mint nonces: `INSERT … SELECT … unnest($1)`
   *
   * A key that appears twice in one batch is answered as two calls in a row would be: the first
-  * spends or consumes it, the second finds it gone. Keys are written in sorted order, so two
-  * statements inserting overlapping keys lock them in the same order and cannot deadlock.
+  * spends or consumes it, the second finds it gone. Rows are locked in sorted order, so two
+  * statements with overlapping keys lock them in the same order and cannot deadlock: the inserts
+  * take their keys sorted, and the delete, which has no order of its own, locks its rows first.
   *
   * Expiry is part of every predicate, so an expired row reads as absent even before the sweeper
   * deletes it. Times come from the database clock alone (`now()`), never mixed with a node's.
@@ -140,10 +142,19 @@ object PostgresStores {
           SELECT n, now() + ms * interval '1 millisecond'
           FROM unnest($_text, $_int8) AS t(n, ms)""".command
 
+  // The order of the array says nothing about the order a DELETE locks rows in,
+  // and two nodes given the same nonces (a replay) could deadlock. So lock
+  // first, in order; a row another statement deleted meanwhile is skipped.
   private val consumeNonces: Query[Arr[String], String] =
-    sql"""DELETE FROM auth.dpop_nonces
-          WHERE nonce = ANY($_text) AND expires_at > now()
-          RETURNING nonce""".query(text)
+    sql"""WITH presented AS MATERIALIZED (
+            SELECT nonce FROM auth.dpop_nonces
+            WHERE nonce = ANY($_text) AND expires_at > now()
+            ORDER BY nonce
+            FOR UPDATE
+          )
+          DELETE FROM auth.dpop_nonces n USING presented p
+          WHERE n.nonce = p.nonce
+          RETURNING n.nonce""".query(text)
 
   /**
     * Answers each key in order: `true` for the first occurrence of a key in `hits`, `false` for any
@@ -210,7 +221,7 @@ object PostgresStores {
                   }
         consumed <- batcher[String, Boolean] { (session, nonces) =>
                       session
-                        .execute(consumeNonces)(Arr.fromFoldable(nonces.distinct.sorted))
+                        .execute(consumeNonces)(Arr.fromFoldable(nonces.distinct))
                         .map(firstOccurrences(nonces, _))
                     }
       } yield Stores(
@@ -223,7 +234,8 @@ object PostgresStores {
           new DpopNonceStore[F] {
             def mint: F[DpopNonce] =
               Async[F].delay(new Nonce().getValue).flatMap { value =>
-                minted((value, ttl)).as(DpopNonce.applyUnsafe(value))
+                // Generated base64url, so it always has the shape of a DpopNonce.
+                minted((value, ttl)).as(DpopNonce.assume(value))
               }
             def consume(presented: String): F[Boolean] = consumed(presented)
           }
@@ -267,13 +279,16 @@ object PostgresStores {
       if (table == "auth.dpop_nonces") "nonce" else "jti"
 
     // SKIP LOCKED: nodes sweeping at the same moment take different rows
-    // instead of queueing behind each other.
+    // instead of queueing behind each other. In a CTE, so the plan picks the
+    // batch once: a plan may run a subquery inside IN again and again, and each
+    // run would lock and delete another batch.
     private def deleteExpired(table: String): Command[Int] = {
       val key = keyOf(table)
-      sql"""DELETE FROM #$table WHERE #$key IN (
+      sql"""WITH expired AS MATERIALIZED (
               SELECT #$key FROM #$table WHERE expires_at <= now()
               LIMIT $int4 FOR UPDATE SKIP LOCKED
-            )""".command
+            )
+            DELETE FROM #$table t USING expired e WHERE t.#$key = e.#$key""".command
     }
 
     /**

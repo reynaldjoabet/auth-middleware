@@ -202,6 +202,22 @@ class PostgresStoresSpec extends CatsEffectSuite {
     } yield assertEquals(results.count(identity), 1)
   }
 
+  test("two nodes consuming the same nonces, in opposite orders, each nonce won once") {
+    val nodes = Stores.resource[IO](fixture().pool, settings)
+    (nodes, nodes).tupled.use { (a, b) =>
+      for {
+        minted <- List.fill(200)(()).parTraverse(_ => a.nonces(1.minute).mint.map(_.value))
+        wins   <- (
+                  minted.parTraverse(a.nonces(1.minute).consume),
+                  minted.reverse.parTraverse(b.nonces(1.minute).consume)
+                ).parTupled
+      } yield {
+        val (first, second) = (wins._1, wins._2.reverse)
+        assert(first.zip(second).forall((x, y) => x != y), "each nonce has exactly one winner")
+      }
+    }
+  }
+
   // --- sweeper --------------------------------------------------------------
 
   test("the sweeper deletes expired rows, in batches") {

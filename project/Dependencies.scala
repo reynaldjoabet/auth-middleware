@@ -5,48 +5,48 @@ object Dependencies {
   private object Version {
 
     // --- ZIO ecosystem ---
-    val zio        = "2.1.27"
-    val zioJson    = "1.1.0"
-    val zioHttp    = "3.12.0"
-    val zioLogging = "2.5.3"
-    val zioConfig  = "4.1.2"
-    val zioSchema  = "1.9.0"
+    val zio        = "2.1.28"
+    val zioJson    = "1.1.3"
+    val zioHttp    = "3.12.1"
+    val zioLogging = "2.5.5"
+    val zioConfig  = "4.1.3"
+    val zioSchema  = "1.9.2"
     val zioBlocks  = "0.017"
     val zioKafka   = "4.2.0"
 
     // --- HTTP ---
     val http4s      = "0.23.39"
     val http4sNetty = "0.7.5"
-    val netty       = "4.2.21.Final"
-    val sttp4       = "4.0.25"
-    val tapir       = "1.13.18"
+    val netty       = "4.2.22.Final"
+    val sttp4       = "4.2.0"
+    val tapir       = "1.14.5"
 
     // --- JSON ---
-    val jsoniter = "2.43.0"
+    val jsoniter = "2.45.0"
     val circe    = "0.14.17"
 
     // --- FP ---
     val catsEffect      = "3.7.1"
     val fs2             = "3.16.0"
     val fs2Kafka        = "4.3.0"
-    val chimney         = "2.1.2"
+    val chimney         = "2.1.3"
     val iron            = "3.4.1"
-    val hedgehog        = "0.13.0"
+    val hedgehog        = "0.16.0"
     val scalacheck      = "1.20.0"
     val munit           = "1.3.7"
     val munitCatsEffect = "2.2.1"
 
     // --- DB ---
     val quill    = "4.8.6"
-    val magnum   = "2.0.0-M4"
+    val magnum   = "2.0.0"
     val skunk    = "2.0.0-RC3"
     val hikaricp = "7.1.0"
-    val flyway   = "13.13.0"
+    val flyway   = "13.15.0"
     val postgres = "42.7.15"
 
     // --- Security ---
-    val jwtScala         = "11.0.4"
-    val bouncycastle     = "1.84"
+    val jwtScala         = "12.2.1"
+    val bouncycastle     = "1.87"
     val password4j       = "1.8.4"
     val auth0            = "4.6.2"
     val nimbusJoseJwt    = "10.11.1"
@@ -63,16 +63,16 @@ object Dependencies {
 
     // --- Observability ---
     val datadog = "2.63.0"
-    val kamon   = "2.7.7"
-    val otel4s  = "1.2.0"
+    val kamon   = "2.8.1"
+    val otel4s  = "1.3.0"
 
     // --- Config ---
-    val pureconfig = "0.17.11"
+    val pureconfig = "0.17.12"
 
     // --- Cloud ---
-    val awsV2         = "2.26.15"
+    val awsV2         = "2.61.7"
     val azureIdentity = "1.19.1"
-    val azureKv       = "4.9.4"
+    val azureKv       = "4.13.2"
 
   }
 

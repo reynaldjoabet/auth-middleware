@@ -59,9 +59,8 @@ object Server {
 
       // Before anything binds: a node whose schema is behind must not serve.
       _ <- Resource.eval(
-             Async[F].whenA(cfg.db.migrateOnStart)(
-               Database.migrate[F](ds, cfg.db.baselineOnMigrate)
-             )
+             if (cfg.db.migrateOnStart) Database.migrate[F](ds, cfg.db.baselineOnMigrate)
+             else Database.verifyMigrated[F](ds)
            )
 
       // RFC 7662 revocation via the AS (fail closed); owns its pooled client.

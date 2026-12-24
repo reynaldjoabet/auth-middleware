@@ -13,6 +13,15 @@ object Database {
 
   private val log = LoggerFactory.getLogger(getClass)
 
+  /**
+    * The schema is missing migrations this build needs.
+    */
+  final class SchemaBehind(missing: List[String])
+      extends IllegalStateException(
+        s"The database schema is missing migration(s) ${missing.mkString(", ")}; apply them, or set " +
+          "app.db.migrate-on-start"
+      )
+
   def pool[F[_]](
       cfg: DbConfig
   )(using F: Sync[F]): Resource[F, HikariDataSource] =
@@ -29,6 +38,10 @@ object Database {
         hc.setMaxLifetime(cfg.maxLifetime.toMillis)
         hc.setLeakDetectionThreshold(cfg.leakDetectionThreshold.toMillis)
         hc.setKeepaliveTime(120_000L)
+        // An ALTER TABLE that waits for a long query makes every later query on
+        // that table wait behind it. Give up instead: a migration that can't get
+        // its lock fails the boot, and the restart tries again.
+        hc.setConnectionInitSql("SET lock_timeout = '5s'")
         new HikariDataSource(hc)
       }
     )
@@ -52,31 +65,7 @@ object Database {
       ds: HikariDataSource,
       baselineOnMigrate: Boolean = false
   )(using F: Sync[F]): F[Unit] =
-    F.blocking {
-      Flyway
-        .configure(getClass.getClassLoader)
-        .dataSource(ds)
-        .locations("classpath:db/migration")
-        // Pin where the history table lives. Left to the connection's
-        // search_path ("$user", public), it moves: V1 creates schema `auth`,
-        // so for a database user named `auth` (the default) the first boot
-        // records history in `public` and every later boot looks in `auth`,
-        // finds tables but no history, and refuses to start.
-        .defaultSchema("public")
-        // Checksum drift on an already-applied migration means the file was
-        // edited after the fact; fail rather than run on an unknown schema.
-        .validateOnMigrate(true)
-        // `clean` drops every object in the schema. Nothing in this service
-        // ever wants that, so make it structurally unavailable.
-        .cleanDisabled(true)
-        .baselineOnMigrate(baselineOnMigrate)
-        // The pool is already up, so the database is reachable; a couple of
-        // retries only cover a failover flapping at exactly the wrong moment.
-        .connectRetries(3)
-        .connectRetriesInterval(2)
-        .load()
-        .migrate()
-    }.flatMap(result =>
+    F.blocking(flyway(ds, baselineOnMigrate).migrate()).flatMap(result =>
       F.delay(
         log.info(
           "Schema migration complete: {} migration(s) applied, schema version {}",
@@ -87,6 +76,43 @@ object Database {
         )
       )
     )
+
+  /**
+    * For deployments that migrate in a step of their own (`migrate-on-start = false`): fails with
+    * [[SchemaBehind]] when a migration this build ships has not been applied. Changes nothing.
+    *
+    * A schema *newer* than this build passes. During a rollout the old version runs on the new
+    * schema, and a rollback has to be able to start on it.
+    */
+  def verifyMigrated[F[_]](ds: HikariDataSource)(using F: Sync[F]): F[Unit] =
+    F.blocking(flyway(ds, baselineOnMigrate = false).info().pending().toList).flatMap {
+      case Nil     => F.unit
+      case missing => F.raiseError(SchemaBehind(missing.map(_.getScript)))
+    }
+
+  private def flyway(ds: HikariDataSource, baselineOnMigrate: Boolean): Flyway =
+    Flyway
+      .configure(getClass.getClassLoader)
+      .dataSource(ds)
+      .locations("classpath:db/migration")
+      // Pin where the history table lives. Left to the connection's
+      // search_path ("$user", public), it moves: V1 creates schema `auth`,
+      // so for a database user named `auth` (the default) the first boot
+      // records history in `public` and every later boot looks in `auth`,
+      // finds tables but no history, and refuses to start.
+      .defaultSchema("public")
+      // Checksum drift on an already-applied migration means the file was
+      // edited after the fact; fail rather than run on an unknown schema.
+      .validateOnMigrate(true)
+      // `clean` drops every object in the schema. Nothing in this service
+      // ever wants that, so make it structurally unavailable.
+      .cleanDisabled(true)
+      .baselineOnMigrate(baselineOnMigrate)
+      // The pool is already up, so the database is reachable; a couple of
+      // retries only cover a failover flapping at exactly the wrong moment.
+      .connectRetries(3)
+      .connectRetriesInterval(2)
+      .load()
 
   /**
     * Readiness probe: borrow a connection and validate it, never throwing.

@@ -165,8 +165,8 @@ final case class HttpServerConfig(
   *
   * @param migrateOnStart
   *   apply pending Flyway migrations during boot, before the server binds. Turn it off where
-  *   migrations are a separate deploy step (a k8s Job, a DBA gate); the app then assumes the schema
-  *   is already current.
+  *   migrations are a separate deploy step (a k8s Job, a DBA gate); the app then only checks the
+  *   schema, and refuses to start when a migration it needs is missing.
   * @param baselineOnMigrate
   *   see [[app.infra.postgres.Database.migrate]] — a one-shot switch for adopting Flyway on a
   *   database that already has the schema.

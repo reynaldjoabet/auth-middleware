@@ -8,7 +8,7 @@ import zio.{Runtime, Unsafe, ZIO}
 class ServiceConfigSpec extends FunSuite {
 
   private def run[A](effect: ZIO[Any, Any, A]): Either[Any, A] =
-    Unsafe.unsafe(implicit u => Runtime.default.unsafe.run(effect.either).getOrThrowFiberFailure())
+    Unsafe.unsafely(Runtime.default.unsafe.run(effect.either).getOrThrowFiberFailure())
 
   private def hocon(redis: String = "", auth: String = ""): String =
     s"""app {

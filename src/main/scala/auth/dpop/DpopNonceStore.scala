@@ -71,7 +71,7 @@ object DpopNonceStore {
             // — same value shape the verifier consumes; refinement holds.
             val value = new Nonce().getValue
             cache.put(value, java.lang.Boolean.TRUE)
-            DpopNonce.applyUnsafe(value)
+            DpopNonce.assume(value)
           }
 
         def consume(presented: String): F[Boolean] =

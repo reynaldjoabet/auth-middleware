@@ -89,7 +89,7 @@ object ServerTracing {
     * W3C context extraction from http4s headers. otel4s ships getters for map-like carriers only;
     * `Headers` is a list of raw name/value pairs, so it needs this one-liner.
     */
-  private given TextMapGetter[Headers] with {
+  private given TextMapGetter[Headers] {
 
     def get(carrier: Headers, key: String): Option[String] =
       carrier.get(CIString(key)).map(_.head.value)

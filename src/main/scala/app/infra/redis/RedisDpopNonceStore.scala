@@ -38,7 +38,7 @@ final class RedisDpopNonceStore[F[_]: Async](
       client
         .run(Commands.set(prefix + value, "1", SetExpiry.In(ttl)))
         .timeout(timeout)
-        .as(DpopNonce.applyUnsafe(value))
+        .as(DpopNonce.assume(value))
     }
 
   def consume(presented: String): F[Boolean] =

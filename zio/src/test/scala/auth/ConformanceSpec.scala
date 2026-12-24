@@ -47,7 +47,7 @@ class ConformanceSpec extends FunSuite {
         )
       }
     }
-    Unsafe.unsafe(implicit u => Runtime.default.unsafe.run(observed).getOrThrowFiberFailure())
+    Unsafe.unsafely(Runtime.default.unsafe.run(observed).getOrThrowFiberFailure())
   }
 
   Conformance.cases.foreach { c =>

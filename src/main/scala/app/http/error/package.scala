@@ -21,7 +21,7 @@ object ToProblemDetails {
     * Generic cross-cutting errors. Feature-specific error types provide their own instance (ideally
     * alongside the feature).
     */
-  given ToProblemDetails[AppError] with {
+  given ToProblemDetails[AppError] {
 
     extension (error: AppError) {
 

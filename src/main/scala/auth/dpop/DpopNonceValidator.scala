@@ -170,7 +170,7 @@ object DpopNonceValidator {
               System.arraycopy(ciphertext, 0, out, iv.length, ciphertext.length)
               // base64url of 12B IV + ~26B ciphertext ≈ 51 chars: within the
               // DpopNonce refinement (base64url alphabet, ≤ 256 chars).
-              DpopNonce.applyUnsafe(
+              DpopNonce.assume(
                 Base64.getUrlEncoder.withoutPadding.encodeToString(out)
               )
             }

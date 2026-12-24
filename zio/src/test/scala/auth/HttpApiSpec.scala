@@ -17,7 +17,7 @@ class HttpApiSpec extends FunSuite {
   import TestTokens.*
 
   private def run[A](effect: ZIO[Any, Throwable, A]): A =
-    Unsafe.unsafe(implicit u => Runtime.default.unsafe.run(effect).getOrThrowFiberFailure())
+    Unsafe.unsafely(Runtime.default.unsafe.run(effect).getOrThrowFiberFailure())
 
   private def call(h: HttpApi.H, request: Request): ZIO[Any, Throwable, Response] =
     ZIO.scoped(h.runZIO(request).merge)

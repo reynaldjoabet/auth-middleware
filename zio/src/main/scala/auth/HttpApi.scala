@@ -39,7 +39,7 @@ object HttpApi {
     val inFlight = new AtomicInteger(0)
     (open ++ secured).transform(h =>
       loadShedding(inFlight, http.maxInFlight)(
-        timeout(http.requestTimeout)(requestId(h))
+        timeout(Duration.fromScala(http.requestTimeout))(requestId(h))
       )
     )
   }

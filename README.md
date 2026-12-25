@@ -2163,7 +2163,7 @@ The repository has three modules:
 |---|---|---|
 | `core` (artifact `auth-core`) | Framework-independent auth core: refined types, `TokenVerification` (key source, Nimbus processor, claims → `AuthContext`, failure classification, verified-token cache), `CredentialExtraction` (`Authorization` parsing), `AuthChallenge` (status, `WWW-Authenticate` and body for every error), `RequestIds`. Its only libraries are Nimbus, Caffeine and Iron. | nothing in this repo |
 | root | The http4s + cats-effect service (plus the Play annotation layer). Config: pureconfig. Logging: SLF4J → scribe. | `core` |
-| `zio` | The same Bearer-token middleware on ZIO 2 + zio-http 3 (Netty). Config: zio-config (`auth.ServiceConfig`). Logging: scribe (`auth.Logging`). | `core` only |
+| `zio` | The same Bearer-token middleware on ZIO 2 + zio-http 3 (Netty). Config: zio-config, derived from the case classes and Iron types in `auth.ServiceConfig`. Logging: scribe (`auth.Logging`). Tests: zio-test. | `core` only |
 
 `core` has no HTTP library, effect system, config or logging dependency; each service brings its own. The two services never depend on each other, so each has its own `auth.AccessTokenAuth`, `auth.AuthEvents` and so on without clashing. Everything that decides an outcome comes from `core`, so they differ only in effect system, HTTP server, Redis client, config loading and logging.
 

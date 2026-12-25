@@ -165,11 +165,13 @@ lazy val zio = (project in file("zio"))
       Dependencies.zioHttp,
       Dependencies.sageClientZio,
       Dependencies.zioConfig,
+      Dependencies.zioConfigMagnolia,
       Dependencies.zioConfigTypesafe,
       scribe,
       // Routes Netty's and the Redis client's slf4j logging into scribe.
       scribeSlf4j2,
-      munit
+      zioTest,
+      zioTestSbt
     ),
     scalaVersion             := "3.9.0",
     Compile / mainClass      := Some("auth.Main"),

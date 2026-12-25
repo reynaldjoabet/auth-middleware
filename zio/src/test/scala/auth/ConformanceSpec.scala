@@ -1,27 +1,23 @@
 package auth
 
-import java.util.concurrent.atomic.AtomicReference
-
-import munit.FunSuite
-import zio.{Runtime, Unsafe, ZIO}
+import zio.{Chunk, Task, ZIO}
 import zio.http.{handler, withContext, Header, Headers, Method, Request, Response, Routes, URL}
+import zio.test.*
+import zio.test.Assertion.equalTo
 
 /**
   * The shared [[Conformance]] suite against this service's zio-http middleware. The http4s service
   * runs the same cases against its own; passing both means the two make the same decisions.
   */
-class ConformanceSpec extends FunSuite {
+object ConformanceSpec extends ZIOSpecDefault {
 
   import TestTokens.*
 
-  private val state = new AtomicReference[Conformance.Denylist](Conformance.Denylist.Clear)
-
-  private val denylist: TokenDenylist = tokenId =>
-    ZIO.suspend(ZIO.fromEither(Conformance.isRevoked(state.get, tokenId)))
-
   private val events = new AuthEvents()
 
-  private val app: Routes[Any, Response] =
+  private def app(state: Conformance.Denylist): Routes[Any, Response] = {
+    val denylist: TokenDenylist =
+      tokenId => ZIO.suspend(ZIO.fromEither(Conformance.isRevoked(state, tokenId)))
     Routes(
       Method.GET / "me" -> handler((_: Request) =>
         withContext((ctx: AuthContext) => Response.text(Conformance.body(ctx)))
@@ -31,31 +27,28 @@ class ConformanceSpec extends FunSuite {
       events,
       realm = Conformance.Realm
     )
-
-  private def seen(c: Conformance.Case): Conformance.Seen = {
-    val request = Request
-      .get(URL.decode(c.target).toOption.get)
-      .addHeaders(Headers(c.authorization.map(v => Header.Custom("Authorization", v))*))
-    val observed = ZIO.scoped(app.runZIO(request)).flatMap { response =>
-      response.body.asString.map { body =>
-        Conformance.Seen(
-          response.status.code,
-          Conformance.Compared
-            .flatMap(name => response.headers.rawHeaders(name).headOption.map(name -> _))
-            .toMap,
-          body
-        )
-      }
-    }
-    Unsafe.unsafely(Runtime.default.unsafe.run(observed).getOrThrowFiberFailure())
   }
 
-  Conformance.cases.foreach { c =>
-    test(s"conformance: ${c.name}") {
-      state.set(c.denylist)
-      try assertEquals(seen(c), Conformance.expected(c))
-      finally state.set(Conformance.Denylist.Clear)
+  private def seen(c: Conformance.Case): Task[Conformance.Seen] =
+    for {
+      url    <- ZIO.fromEither(URL.decode(c.target))
+      request = Request
+                  .get(url)
+                  .addHeaders(Headers(c.authorization.map(v => Header.Custom("Authorization", v))*))
+      response <- ZIO.scoped(app(c.denylist).runZIO(request))
+      body     <- response.body.asString
+    } yield Conformance.Seen(
+      response.status.code,
+      Conformance.Compared
+        .flatMap(name => response.headers.rawHeaders(name).headOption.map(name -> _))
+        .toMap,
+      body
+    )
+
+  def spec = suite("Conformance")(
+    Chunk.fromIterable(Conformance.cases).map { c =>
+      test(c.name)(seen(c).map(answer => assert(answer)(equalTo(Conformance.expected(c)))))
     }
-  }
+  )
 
 }

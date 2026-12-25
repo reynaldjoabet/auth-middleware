@@ -2,11 +2,11 @@ package auth
 
 import java.net.URI
 
-import scala.concurrent.duration.{FiniteDuration, NANOSECONDS}
+import scala.concurrent.duration.{Duration, FiniteDuration, NANOSECONDS}
 
 import auth.accesstoken.AccessTokenConfig
-import com.typesafe.config.ConfigFactory
 import io.github.iltotore.iron.*
+import io.github.iltotore.iron.constraint.all.*
 import sage.client.{
   AuthConfig as SageAuth,
   Endpoint,
@@ -17,19 +17,24 @@ import sage.client.{
   WatchdogConfig
 }
 import scribe.Level
-import zio.{Chunk, Config, IO, ZIO}
+import zio.{Config, ConfigProvider, IO, Layer, ZLayer}
+import zio.config.derivation.kebabCase
+import zio.config.magnolia.{deriveConfig, DeriveConfig}
 import zio.config.typesafe.TypesafeConfigProvider
+import ConfigInstances.given
 
 /**
   * The ZIO service's configuration: the `app` tree of `application.conf` (environment overrides
-  * included), read with zio-config into plain case classes. Each field is described by hand in the
-  * companion objects, so every key, default and validation rule is visible here and nothing is
-  * derived from field names.
+  * included), read with zio-config. The keys are derived from the field names, in kebab case
+  * (`maxInFlight` is `max-in-flight`), so renaming a field renames its key; `ServiceConfigSpec`
+  * reads the real `application.conf` to catch that.
   *
-  * A value that fails validation fails the boot with the full key path in the message.
+  * The rules are in the field types. A value that breaks one fails the boot with its full key path
+  * in the message.
   */
+@kebabCase
 final case class ServiceConfig(
-    logLevel: Level,
+    logLevel: Level = Level.Info,
     http: HttpSettings,
     auth: AuthSettings,
     redis: RedisSettings
@@ -37,55 +42,111 @@ final case class ServiceConfig(
 
 object ServiceConfig {
 
-  val descriptor: Config[ServiceConfig] =
-    (level("log-level") ++
-      HttpSettings.descriptor.nested("http") ++
-      AuthSettings.descriptor.nested("auth") ++
-      RedisSettings.descriptor.nested("redis"))
-      .map(ServiceConfig.apply)
-      .nested("app")
+  val descriptor: Config[ServiceConfig] = deriveConfig[ServiceConfig].nested("app")
 
   /**
     * `application.conf` on the classpath, `${?ENV}` substitutions resolved. A required variable
     * that is not set (`${AUTH_ISSUER}`) is a [[zio.Config.Error]] like any other invalid value.
     */
-  def load: IO[Config.Error, ServiceConfig] =
-    ZIO
-      .attempt(ConfigFactory.load().resolve())
-      .mapError(e => invalid(e.getMessage))
-      .flatMap(TypesafeConfigProvider.fromTypesafeConfig(_).load(descriptor))
+  val load: IO[Config.Error, ServiceConfig] =
+    TypesafeConfigProvider
+      .fromResourcePathZIO()
+      .mapError(e => Config.Error.InvalidData(message = e.getMessage))
+      .flatMap(from)
 
   /**
-    * For tests: the same descriptor over literal HOCON.
+    * [[load]], once, at startup.
     */
-  def fromHocon(hocon: String): IO[Config.Error, ServiceConfig] =
-    TypesafeConfigProvider.fromHoconString(hocon).load(descriptor)
+  val layer: Layer[Config.Error, ServiceConfig] = ZLayer(load)
 
-  // --- shared value readers -------------------------------------------------
+  /**
+    * For tests: the same descriptor over another source.
+    */
+  def from(provider: ConfigProvider): IO[Config.Error, ServiceConfig] = provider.load(descriptor)
 
-  private[auth] def invalid(message: String): Config.Error =
-    Config.Error.InvalidData(Chunk.empty, message)
+}
+
+// --- value types -------------------------------------------------------------
+
+type HostName = HostName.T
+object HostName extends RefinedSubtype[String, NonBlank]
+
+type Port = Port.T
+object Port extends RefinedSubtype[Int, Interval.Closed[1, 65535]]
+
+type Audience = Audience.T
+object Audience extends RefinedSubtype[String, NonBlank]
+
+type MaxInFlight = MaxInFlight.T
+object MaxInFlight extends RefinedSubtype[Int, Positive]
+
+/**
+  * A cache's entry limit; `0` disables the cache.
+  */
+type CacheEntries = CacheEntries.T
+object CacheEntries extends RefinedSubtype[Long, Positive0]
+
+type RedisDatabase = RedisDatabase.T
+object RedisDatabase extends RefinedSubtype[Int, Interval.Closed[0, 15]]
+
+type RedisClientName = RedisClientName.T
+object RedisClientName extends RefinedSubtype[String, NonBlank]
+
+// Iron defines Positive0 for numbers only.
+given Constraint[FiniteDuration, Positive0] {
+
+  override inline def test(inline value: FiniteDuration): Boolean = value >= Duration.Zero
+  override inline def message: String                             = "Should not be negative"
+
+}
+
+/**
+  * A timeout or a time to live.
+  */
+type TimeLimit = TimeLimit.T
+object TimeLimit extends RefinedSubtype[FiniteDuration, Positive0]
+
+/**
+  * How zio-config reads the types it has no instance for.
+  */
+private[auth] object ConfigInstances {
+
+  private def invalid(message: String): Config.Error = Config.Error.InvalidData(message = message)
+
+  /**
+    * Any iron companion (`Port`, `Issuer`): reads the plain value, then checks the rule.
+    */
+  given refinedType: [T] => (mirror: RefinedType.Mirror[T], base: DeriveConfig[mirror.BaseType])
+    => DeriveConfig[T] =
+    base.mapOrFail(value => mirror.ops.either(value).left.map(invalid).map(_.asInstanceOf[T]))
+
+  /**
+    * An iron type without a companion, such as `NonEmptyList`.
+    */
+  given ironType: [A, C] => (base: DeriveConfig[A], rule: RuntimeConstraint[A, C])
+    => DeriveConfig[A :| C] =
+    base.mapOrFail(value => Either.cond(rule.test(value), value.assume[C], invalid(rule.message)))
 
   /**
     * A duration as HOCON writes it (`250 milliseconds`, `5 minutes`) or ISO-8601 (`PT5M`).
     */
-  private[auth] def finiteDuration(name: String): Config[FiniteDuration] =
-    Config.duration(name).mapOrFail { d =>
-      if (d.isNegative) Left(invalid(s"$name must not be negative"))
-      else Right(FiniteDuration(d.toNanos, NANOSECONDS))
-    }
+  given finiteDuration: DeriveConfig[FiniteDuration] =
+    DeriveConfig(Config.duration).mapAttempt(d => FiniteDuration(d.toNanos, NANOSECONDS))
 
-  private[auth] def nonBlank(name: String): Config[String] =
-    Config
-      .string(name)
-      .mapOrFail(s => Either.cond(s.trim.nonEmpty, s, invalid(s"$name must not be blank")))
+  given level: DeriveConfig[Level] =
+    DeriveConfig(Config.string).mapOrFail(raw =>
+      Level.get(raw.trim).toRight(invalid(s"'$raw' is not a log level"))
+    )
 
-  private def level(name: String): Config[Level] =
-    Config.string(name).withDefault("info").mapOrFail { raw =>
-      Level.get(raw.trim).toRight(invalid(s"$name: '$raw' is not a log level"))
-    }
+  // Present but blank is a deployment mistake (REDIS_PASSWORD=""), never "no password".
+  given secret: DeriveConfig[Config.Secret] =
+    DeriveConfig(Config.secret).mapOrFail(secret =>
+      Either.cond(secret.stringValue.trim.nonEmpty, secret, invalid("must not be blank"))
+    )
 
 }
+
+// --- settings ----------------------------------------------------------------
 
 /**
   * zio-http server binding and back-pressure knobs.
@@ -95,75 +156,37 @@ object ServiceConfig {
   * @param requestTimeout
   *   upper bound on producing one response; past it the client gets `503`
   */
+@kebabCase
 final case class HttpSettings(
-    host: String,
-    port: Int,
-    idleTimeout: zio.Duration,
-    shutdownTimeout: zio.Duration,
-    maxInFlight: Int,
-    requestTimeout: zio.Duration
+    host: HostName,
+    port: Port,
+    idleTimeout: TimeLimit,
+    shutdownTimeout: TimeLimit,
+    maxInFlight: MaxInFlight,
+    requestTimeout: TimeLimit
 )
-
-object HttpSettings {
-
-  val descriptor: Config[HttpSettings] =
-    (ServiceConfig.nonBlank("host") ++
-      Config
-        .int("port")
-        .mapOrFail(p =>
-          Either.cond(p >= 1 && p <= 65535, p, ServiceConfig.invalid(s"port $p is out of range"))
-        ) ++
-      Config.duration("idle-timeout") ++
-      Config.duration("shutdown-timeout") ++
-      Config
-        .int("max-in-flight")
-        .mapOrFail(n =>
-          Either.cond(n > 0, n, ServiceConfig.invalid("max-in-flight must be positive"))
-        ) ++
-      Config.duration("request-timeout")).map(HttpSettings.apply)
-
-}
 
 /**
   * The access-token rules; see [[auth.accesstoken.AccessTokenConfig]] for each field's meaning.
-  * Issuer and JWKS URI are checked against the same refined types the http4s service uses.
+  * Issuer and JWKS URI have the types of the shared core.
   */
+@kebabCase
 final case class AuthSettings(
-    issuer: String :| IssuerUri,
-    audience: String :| NonBlank,
-    jwksUri: String :| HttpsUriNoFragment,
+    issuer: Issuer,
+    audience: Audience,
+    jwksUri: JwksUri,
     cache: CacheSettings
 ) {
 
   def toAccessTokenConfig: AccessTokenConfig =
     AccessTokenConfig(
-      issuer,
+      issuer.value,
       audience,
-      URI.create(jwksUri),
+      URI.create(jwksUri.value),
       verifiedTokenCacheMaxEntries = cache.verifiedTokens,
       verifiedTokenCacheMaxTtl = cache.verifiedTokenTtl,
       revocationCacheTtl = cache.revocationTtl
     )
-
-}
-
-object AuthSettings {
-
-  val descriptor: Config[AuthSettings] =
-    (Config
-      .string("issuer")
-      .mapOrFail(_.refineEither[IssuerUri].left.map(e => ServiceConfig.invalid(s"issuer: $e"))) ++
-      Config
-        .string("audience")
-        .mapOrFail(
-          _.refineEither[NonBlank].left.map(e => ServiceConfig.invalid(s"audience: $e"))
-        ) ++
-      Config
-        .string("jwks-uri")
-        .mapOrFail(
-          _.refineEither[HttpsUriNoFragment].left.map(e => ServiceConfig.invalid(s"jwks-uri: $e"))
-        ) ++
-      CacheSettings.descriptor.nested("cache")).map(AuthSettings.apply)
 
 }
 
@@ -177,24 +200,12 @@ object AuthSettings {
   * @param revocationTtl
   *   how long a denylist answer is reused — the worst-case revocation delay it adds (`0` disables)
   */
+@kebabCase
 final case class CacheSettings(
-    verifiedTokens: Long,
-    verifiedTokenTtl: FiniteDuration,
-    revocationTtl: FiniteDuration
+    verifiedTokens: CacheEntries,
+    verifiedTokenTtl: TimeLimit,
+    revocationTtl: TimeLimit
 )
-
-object CacheSettings {
-
-  val descriptor: Config[CacheSettings] =
-    (Config
-      .long("verified-tokens")
-      .mapOrFail(n =>
-        Either.cond(n >= 0, n, ServiceConfig.invalid("verified-tokens must not be negative"))
-      ) ++
-      ServiceConfig.finiteDuration("verified-token-ttl") ++
-      ServiceConfig.finiteDuration("revocation-ttl")).map(CacheSettings.apply)
-
-}
 
 /**
   * Standalone (one server) or cluster (seed list, topology discovered).
@@ -203,28 +214,44 @@ enum RedisMode derives CanEqual {
   case Standalone, Cluster
 }
 
-final case class RedisNode(host: String, port: Int)
+object RedisMode {
+
+  // By hand: the file writes the names in lower case.
+  given DeriveConfig[RedisMode] =
+    DeriveConfig(Config.string).mapOrFail(raw =>
+      RedisMode.values
+        .find(_.toString.equalsIgnoreCase(raw))
+        .toRight(Config.Error.InvalidData(message = s"'$raw' is not standalone or cluster"))
+    )
+
+}
+
+@kebabCase
+final case class RedisNode(host: HostName, port: Port)
 
 /**
   * The Redis revocation store. `password` is optional so local/dev can connect unauthenticated; TLS
   * and auth are the expected production posture. It is a `zio.Config.Secret`, so it never shows in
   * a logged config.
   *
+  * @param username
+  *   passed to Redis as it is, so a plain `String`
   * @param commandTimeout
   *   upper bound on one denylist lookup; past it the request fails closed with `503`
   */
+@kebabCase
 final case class RedisSettings(
     mode: RedisMode,
-    nodes: List[RedisNode],
+    nodes: NonEmptyList[RedisNode],
     username: String,
     password: Option[Config.Secret],
-    database: Int,
+    database: RedisDatabase,
     tls: Boolean,
-    clientName: String,
-    connectTimeout: FiniteDuration,
-    pingInterval: FiniteDuration,
-    pingTimeout: FiniteDuration,
-    commandTimeout: FiniteDuration
+    clientName: RedisClientName,
+    connectTimeout: TimeLimit,
+    pingInterval: TimeLimit,
+    pingTimeout: TimeLimit,
+    commandTimeout: TimeLimit
 ) {
 
   /**
@@ -234,7 +261,7 @@ final case class RedisSettings(
   def toSageConfig: SageConfig = {
     val seeds    = nodes.map(node => Endpoint(node.host, node.port)).toVector
     val topology = mode match {
-      // The descriptor guarantees a non-empty list, and exactly one standalone node.
+      // `nodes` is never empty, and standalone has exactly one: see RedisSettings.validate.
       case RedisMode.Standalone => Topology.Standalone(seeds.head)
       case RedisMode.Cluster    => Topology.Cluster(seeds)
     }
@@ -253,56 +280,19 @@ final case class RedisSettings(
 
 object RedisSettings {
 
-  private val mode: Config[RedisMode] =
-    Config.string("mode").mapOrFail {
-      case m if m.equalsIgnoreCase("standalone") => Right(RedisMode.Standalone)
-      case m if m.equalsIgnoreCase("cluster")    => Right(RedisMode.Cluster)
-      case other                                 => Left(ServiceConfig.invalid(s"mode: '$other' is not standalone or cluster"))
-    }
+  given DeriveConfig[RedisSettings] = DeriveConfig.derived[RedisSettings].mapOrFail(validate)
 
-  private val node: Config[RedisNode] =
-    (ServiceConfig.nonBlank("host") ++ Config.int("port")).mapOrFail { case (host, port) =>
-      Either.cond(
-        port >= 1 && port <= 65535,
-        RedisNode(host, port),
-        ServiceConfig.invalid(s"port $port is out of range")
-      )
-    }
-
-  // Present but blank is a deployment mistake (REDIS_PASSWORD=""), never "no password".
-  private val password: Config[Option[Config.Secret]] =
-    Config
-      .secret("password")
-      .optional
-      .mapOrFail {
-        case Some(pw) if pw.stringValue.trim.isEmpty =>
-          Left(ServiceConfig.invalid("password must not be blank"))
-        case other => Right(other)
-      }
-
-  val descriptor: Config[RedisSettings] =
-    (mode ++
-      Config.listOf("nodes", node) ++
-      Config.string("username") ++
-      password ++
-      Config.int("database") ++
-      Config.boolean("tls") ++
-      ServiceConfig.nonBlank("client-name") ++
-      ServiceConfig.finiteDuration("connect-timeout") ++
-      ServiceConfig.finiteDuration("ping-interval") ++
-      ServiceConfig.finiteDuration("ping-timeout") ++
-      ServiceConfig.finiteDuration("command-timeout")).map(RedisSettings.apply).mapOrFail {
-      settings =>
-        // Cross-field rules, checked at load so a misconfiguration fails the boot
-        // with a clear message instead of an opaque connection error later.
-        if (settings.nodes.isEmpty) Left(ServiceConfig.invalid("nodes must not be empty"))
-        else if (settings.mode == RedisMode.Standalone && settings.nodes.sizeIs != 1)
-          Left(ServiceConfig.invalid("standalone mode expects exactly one node in nodes"))
-        else if (settings.mode == RedisMode.Cluster && settings.database != 0)
-          Left(ServiceConfig.invalid("cluster mode only supports database 0"))
-        else if (settings.database < 0 || settings.database > 15)
-          Left(ServiceConfig.invalid(s"database ${settings.database} is not in 0..15"))
-        else Right(settings)
+  // Rules about more than one field, checked at load so a misconfiguration fails
+  // the boot with a clear message instead of an opaque connection error later.
+  private def validate(settings: RedisSettings): Either[Config.Error, RedisSettings] =
+    settings.mode match {
+      case RedisMode.Standalone if settings.nodes.sizeIs != 1 =>
+        Left(
+          Config.Error.InvalidData(message = "standalone mode expects exactly one node in nodes")
+        )
+      case RedisMode.Cluster if settings.database != 0 =>
+        Left(Config.Error.InvalidData(message = "cluster mode only supports database 0"))
+      case _ => Right(settings)
     }
 
 }

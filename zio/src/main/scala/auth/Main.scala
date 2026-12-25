@@ -20,11 +20,11 @@ object Main extends ZIOAppDefault {
   override val bootstrap: ZLayer[ZIOAppArgs, Any, Any] = Logging.layer
 
   def run: ZIO[Any, Throwable, Unit] =
-    for {
-      cfg <- ServiceConfig.load
-      _   <- ZIO.succeed(Logging.configure(cfg.logLevel))
-      _   <- ZIO.scoped(serve(cfg))
-    } yield ()
+    ZIO
+      .serviceWithZIO[ServiceConfig] { cfg =>
+        ZIO.succeed(Logging.configure(cfg.logLevel)) *> ZIO.scoped(serve(cfg))
+      }
+      .provide(ServiceConfig.layer)
 
   private def serve(cfg: ServiceConfig): ZIO[Scope, Throwable, Unit] =
     for {
@@ -51,8 +51,8 @@ object Main extends ZIOAppDefault {
       config    =
         Server.Config.default
           .binding(cfg.http.host, cfg.http.port)
-          .idleTimeout(cfg.http.idleTimeout)
-          .gracefulShutdownTimeout(cfg.http.shutdownTimeout)
+          .idleTimeout(Duration.fromScala(cfg.http.idleTimeout))
+          .gracefulShutdownTimeout(Duration.fromScala(cfg.http.shutdownTimeout))
           .avoidContextSwitching(sys.props.get("auth.zio.avoidContextSwitching").contains("true"))
       _ <- ZIO.logInfo(s"ZIO server starting on ${cfg.http.host}:${cfg.http.port}")
       _ <- Server

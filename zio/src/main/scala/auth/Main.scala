@@ -1,6 +1,8 @@
 package auth
 
-import app.http.CommonHttpClient
+import java.util.concurrent.atomic.AtomicReference
+
+import app.http.{CommonHttpClient, ReadinessDrain}
 import app.infra.kafka.KafkaInvalidations
 import app.infra.SharedStores
 import auth.accesstoken.{AccessTokenConfig, TokenVerification}
@@ -31,10 +33,27 @@ object Main extends ZIOAppDefault {
   // ZIO's own logs (including a boot failure) go to scribe from the start.
   override val bootstrap: ZLayer[ZIOAppArgs, Any, Any] = Logging.layer
 
+  // Closing Redis, Postgres, Kafka and the rest, after the server has stopped.
+  private val CleanupTime: Duration = 3.seconds
+
+  // Until the settings are read there is nothing to drain.
+  private val shutdownLimit = new AtomicReference[Duration](CleanupTime)
+
+  /**
+    * The limit on the whole shutdown, read when it starts. ZIO's default waits forever, so one step
+    * that hangs would keep the process until the platform kills it.
+    */
+  override def gracefulShutdownTimeout: Duration = shutdownLimit.get
+
   def run: ZIO[Any, Throwable, Unit] =
     ZIO
       .serviceWithZIO[ServiceConfig] { cfg =>
-        ZIO.succeed(Logging.configure(cfg.logLevel)) *> ZIO.scoped(serve(cfg))
+        ZIO.succeed {
+          Logging.configure(cfg.logLevel)
+          shutdownLimit.set(
+            Duration.fromScala(cfg.http.drainDelay + cfg.http.shutdownTimeout) + CleanupTime
+          )
+        } *> ZIO.scoped(serve(cfg))
       }
       .provide(ServiceConfig.layer)
 
@@ -122,12 +141,13 @@ object Main extends ZIOAppDefault {
           .avoidContextSwitching(sys.props.get("auth.zio.avoidContextSwitching").contains("true"))
       _ <- ZIO.logInfo("ZIO server starting") @@
              LogContext.kv("host" -> cfg.http.host, "port" -> cfg.http.port)
-      _ <- Server
-             .serve(
+      _ <- ReadinessDrain
+             .serve(Duration.fromScala(cfg.http.drainDelay))(draining =>
                HttpApi.routes(
                  authentication,
                  cfg.http,
                  isReady = feed.fold(ZIO.succeed(true))(_.ready),
+                 draining = draining,
                  tracing = Some(tracing),
                  shed = shed.inc()
                )

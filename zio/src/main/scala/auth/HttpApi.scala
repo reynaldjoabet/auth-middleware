@@ -15,8 +15,8 @@ import zio.telemetry.opentelemetry.tracing.Tracing
   *   load shedding  ->  request timeout  ->  request id  ->  server span  ->  routes (+ auth)
   * }}}
   *
-  * Differences from the http4s service, none on the request path being compared: `/ready` reports
-  * on the revocation feed only, not on a database, and there is no readiness drain on shutdown.
+  * One difference from the http4s service, not on the request path being compared: `/ready` reports
+  * on the revocation feed only, not on a database.
   */
 object HttpApi {
 
@@ -25,6 +25,9 @@ object HttpApi {
   /**
     * @param isReady
     *   the check behind `/ready`: whether this node can judge revocations
+    * @param draining
+    *   whether the node is shutting down ([[app.http.ReadinessDrain]]): `/ready` fails, and every
+    *   other route still answers
     * @param tracing
     *   opens a server span per request; `None` opens none
     * @param shed
@@ -34,19 +37,18 @@ object HttpApi {
       authentication: AccessTokenAuth,
       http: HttpSettings,
       isReady: UIO[Boolean] = ZIO.succeed(true),
+      draining: UIO[Boolean] = ZIO.succeed(false),
       tracing: Option[Tracing] = None,
       shed: UIO[Unit] = ZIO.unit
   ): Routes[Any, Response] = {
     val open = Routes(
       Method.GET / "health" -> handler(Response.text("ok")),
       Method.GET / "ready"  -> handler(
-        isReady.map(ready =>
-          if (ready) Response.text("ready")
-          else
-            Response
-              .text("the revocation feed is not current")
-              .status(Status.ServiceUnavailable)
-        )
+        draining.zipWith(isReady) { (stopping, ready) =>
+          if (stopping) notReady("shutting down")
+          else if (ready) Response.text("ready")
+          else notReady("the revocation feed is not current")
+        }
       )
     )
     val secured = authentication.middleware(
@@ -66,6 +68,9 @@ object HttpApi {
       )
     )
   }
+
+  private def notReady(reason: String): Response =
+    Response.text(reason).status(Status.ServiceUnavailable)
 
   type H = Handler[Any, Response, Request, Response]
 

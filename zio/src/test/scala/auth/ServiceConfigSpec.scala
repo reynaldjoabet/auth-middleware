@@ -14,7 +14,7 @@ object ServiceConfigSpec extends ZIOSpecDefault {
   /**
     * The `application.conf` the service ships, with `settings` (HOCON) in place of the environment.
     */
-  private def shipped(settings: String = ""): IO[Config.Error, ServiceConfig] =
+  def shipped(settings: String = ""): IO[Config.Error, ServiceConfig] =
     ServiceConfig.from(
       TypesafeConfigProvider.fromTypesafeConfig(
         ConfigFactory
@@ -46,6 +46,7 @@ object ServiceConfigSpec extends ZIOSpecDefault {
           cfg.http.host == "0.0.0.0",
           cfg.http.port == 8080,
           cfg.http.idleTimeout.toSeconds == 60L,
+          cfg.http.drainDelay.toSeconds == 5L,
           cfg.http.shutdownTimeout.toSeconds == 20L,
           cfg.http.maxInFlight == 1024,
           cfg.http.requestTimeout.toSeconds == 10L,
@@ -78,6 +79,9 @@ object ServiceConfigSpec extends ZIOSpecDefault {
           !cfg.toString.contains("hunter2")
         )
       }
+    },
+    test("reads the drain delay, which may be zero") {
+      shipped("HTTP_DRAIN_DELAY = 0s").map(cfg => assertTrue(cfg.http.drainDelay.toMillis == 0L))
     },
     test("reads a cluster") {
       shipped(

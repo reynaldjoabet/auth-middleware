@@ -2190,7 +2190,6 @@ What still differs in the ZIO service:
 - **No migrations.** With the Postgres backend it checks that the tables exist and refuses to start without them; apply the http4s service's `src/main/resources/db/migration` first.
 - **One Postgres statement per call.** The http4s service answers many concurrent calls with one statement (`Batcher`), so the ZIO service needs more connections (`STORE_PG_SESSIONS`) for the same load. This hasn't been load tested.
 - **`/ready` reports on the Kafka feed only**, not on a database.
-- **No readiness drain on shutdown.**
 
 Its tests start Valkey, Postgres 19 and Kafka in Docker (Testcontainers), so `zio/testFull` needs a running Docker.
 
@@ -2417,6 +2416,8 @@ Build the image with `sbt --client Docker/publishLocal` (or `Universal/packageBi
 1. fails `/ready` while it keeps serving, for `http.drain-delay` (5 s), so the load balancer stops routing to it;
 2. stops accepting connections and lets in-flight requests finish, for up to `http.shutdown-timeout` (20 s);
 3. closes Redis, the database pool and the key refresher.
+
+The ZIO service does the same with the same settings, and also exits 3 s after `drain-delay + shutdown-timeout` at the latest, even if a step hangs.
 
 Keep `drain-delay + shutdown-timeout` below the platform's termination grace period (Kubernetes default: 30 s).
 

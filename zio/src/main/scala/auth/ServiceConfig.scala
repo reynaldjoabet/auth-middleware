@@ -203,6 +203,10 @@ private[auth] object ConfigInstances {
 /**
   * zio-http server binding and back-pressure knobs.
   *
+  * @param drainDelay
+  *   on shutdown, how long the node keeps serving with `/ready` failing before it stops listening
+  * @param shutdownTimeout
+  *   after that, how long the requests in flight get to finish
   * @param maxInFlight
   *   requests handled concurrently before the excess is shed with `503`
   * @param requestTimeout
@@ -213,6 +217,7 @@ final case class HttpSettings(
     host: HostName,
     port: Port,
     idleTimeout: TimeLimit,
+    drainDelay: TimeLimit,
     shutdownTimeout: TimeLimit,
     maxInFlight: MaxInFlight,
     requestTimeout: TimeLimit

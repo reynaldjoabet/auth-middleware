@@ -1,0 +1,129 @@
+package auth
+package dpop
+
+import java.util.concurrent.TimeoutException
+
+import zio.{durationInt, Ref, Task, UIO, ZIO}
+import zio.http.{handler, withContext, Headers, Method, Request, Response, Routes}
+import zio.test.*
+
+/**
+  * What the shared conformance cases can't show: single-use nonces, their store failing, and time
+  * passing.
+  */
+object DpopNonceValidatorSpec extends ZIOSpecDefault {
+
+  import TestTokens.*
+
+  private final class InMemoryNonces(minted: Ref[Set[String]]) extends DpopNonceStore {
+
+    def mint: Task[DpopNonce] =
+      ZIO.succeed(new com.nimbusds.openid.connect.sdk.Nonce().getValue).flatMap { value =>
+        minted.update(_ + value).as(DpopNonce.assume(value))
+      }
+
+    def consume(presented: String): Task[Boolean] =
+      minted.modify(known => (known.contains(presented), known - presented))
+
+  }
+
+  private val unavailable: DpopNonceStore = new DpopNonceStore {
+    def mint: Task[DpopNonce]                     = ZIO.fail(new TimeoutException("stalled"))
+    def consume(presented: String): Task[Boolean] = ZIO.fail(new TimeoutException("stalled"))
+  }
+
+  private def routes(nonces: DpopNonceValidator): UIO[Routes[Any, Response]] = {
+    val events = new AuthEvents()
+    for {
+      spent <- DpopJtiStore.inMemory
+      dpop  <- DpopVerifier.make(DpopConfig(), spent, Some(nonces), events)
+    } yield new AccessTokenAuth(
+      new AccessTokenValidator(config, keySource, TokenDenylist.none, events),
+      events,
+      dpop = Some(dpop)
+    ).middleware(
+      Routes(
+        Method.GET / "me" -> handler((_: Request) =>
+          withContext((ctx: AuthContext) => Response.text(s"sub=${ctx.subject}"))
+        )
+      )
+    )
+  }
+
+  private val token = sign(dpopBoundClaims())
+
+  private def call(app: Routes[Any, Response], nonce: Option[String]): Task[Response] =
+    ZIO.scoped(
+      app.runZIO(
+        Request
+          .get("/me")
+          .addHeaders(
+            Headers(
+              "Host"          -> "api.test.example",
+              "Authorization" -> s"DPoP $token",
+              "DPoP"          -> dpopProof("GET", "https://api.test.example/me", token, nonce = nonce)
+            )
+          )
+      )
+    )
+
+  private def nonceOf(response: Response): Option[String] =
+    response.headers.rawHeaders("DPoP-Nonce").headOption
+
+  def spec = suite("DpopNonceValidator")(
+    test("single use: the nonce of one answer pays for the next request, once") {
+      for {
+        app <- Ref
+                 .make(Set.empty[String])
+                 .flatMap(minted => routes(DpopNonceValidator.fromStore(InMemoryNonces(minted))))
+        challenge <- call(app, None)
+        first     <- call(app, nonceOf(challenge))
+        next      <- call(app, nonceOf(first))
+        again     <- call(app, nonceOf(first))
+      } yield assertTrue(
+        challenge.status.code == 401,
+        first.status.code == 200,
+        next.status.code == 200,
+        again.status.code == 401,
+        nonceOf(again).isDefined
+      )
+    },
+    test("a nonce store that can't answer fails the request closed") {
+      for {
+        app      <- routes(DpopNonceValidator.fromStore(unavailable))
+        answered <- call(app, Some("any"))
+      } yield assertTrue(answered.status.code == 503, nonceOf(answered).isEmpty)
+    },
+    test("an accepted request is still answered when its next nonce can't be made") {
+      val acceptsOnly = new DpopNonceValidator {
+        def createNonce: Task[DpopNonce]                                          = ZIO.fail(new TimeoutException("stalled"))
+        def validateNonce(presented: Option[String]): Task[NonceValidationResult] =
+          ZIO.succeed(NonceValidationResult.Valid)
+      }
+      for {
+        app      <- routes(acceptsOnly)
+        answered <- call(app, Some("any"))
+      } yield assertTrue(answered.status.code == 200, nonceOf(answered).isEmpty)
+    },
+    test("stateless: valid until the lifetime has passed, on any node with the key") {
+      val key   = StatelessNonces.randomKey()
+      val one   = DpopNonceValidator.stateless(new StatelessNonces(key, lifetime = FiveMinutes))
+      val other = DpopNonceValidator.stateless(
+        new StatelessNonces(StatelessNonces.randomKey(), List(key), lifetime = FiveMinutes)
+      )
+      for {
+        nonce <- one.createNonce.map(n => Some(n.value: String))
+        _     <- TestClock.adjust(5.minutes)
+        last  <- other.validateNonce(nonce)
+        _     <- TestClock.adjust(1.second)
+        late  <- other.validateNonce(nonce)
+      } yield assertTrue(
+        last == NonceValidationResult.Valid,
+        late == NonceValidationResult.Invalid
+      )
+    }
+  )
+
+  private lazy val FiveMinutes = scala.concurrent.duration.FiniteDuration(5, "minutes")
+
+}

@@ -1,74 +1,117 @@
 package auth
 
+import auth.dpop.{DpopNonceValidator, DpopVerifier}
+import auth.mtls.{ClientCertificates, Mtls}
 import zio.*
 import zio.http.*
+import AccessTokenAuth.NonceHeader
 
 /**
-  * Access-token authentication as a zio-http `HandlerAspect` — the ZIO counterpart of the http4s
-  * service's `AccessTokenAuth.middleware` for the Bearer scheme. Routes wrapped with [[aspect]]
-  * read the authenticated principal with `withContext((ctx: AuthContext) => …)`.
+  * Access-token authentication for zio-http routes — the ZIO counterpart of the http4s service's
+  * `AccessTokenAuth.middleware`. Routes wrapped with it read the authenticated principal with
+  * `withContext((ctx: AuthContext) => …)`.
   *
-  * Credential extraction ([[auth.CredentialExtraction]]) and challenge rendering
-  * ([[auth.AuthChallenge]]) are the shared implementations, so a client gets the same status,
-  * `WWW-Authenticate`, headers and body from either middleware.
+  * What a request presents ([[CredentialExtraction]]), which check its token needs
+  * ([[SenderConstraint]]) and what a refusal looks like ([[AuthChallenge]]) come from the shared
+  * core, so a client gets the same status, headers and body from either service.
   *
-  * Bearer only: the DPoP scheme is not implemented here, and there is no client-certificate source.
-  * As in the http4s middleware configured the same way, a `cnf`-bound token presented as Bearer is
-  * therefore rejected — a DPoP-bound one as `dpop_binding_required`, a certificate-bound one
-  * because no certificate can be checked.
+  * @param dpop
+  *   accepts the `DPoP` scheme and verifies its proofs (RFC 9449); without it a DPoP-bound token is
+  *   refused
+  * @param certificates
+  *   supplies client certificates (RFC 8705); without it a certificate-bound token is refused
+  * @param policy
+  *   whether plain bearer tokens are accepted. A binding on a token is always enforced.
   */
-object AccessTokenAuth {
+final class AccessTokenAuth(
+    validator: AccessTokenValidator,
+    events: AuthEvents,
+    realm: String = "api",
+    policy: SenderConstraintPolicy = SenderConstraintPolicy.EnforceWhenBound,
+    dpop: Option[DpopVerifier] = None,
+    certificates: Option[ClientCertificates] = None
+) {
 
-  def aspect(
-      validator: AccessTokenValidator,
-      events: AuthEvents,
-      realm: String = "api"
-  ): HandlerAspect[Any, AuthContext] =
+  def middleware(routes: Routes[AuthContext, Response]): Routes[Any, Response] = {
+    val secured = routes @@ aspect
+    dpop.flatMap(_.nonces).fold(secured)(nonces => secured.transform(rotateNonce(nonces)))
+  }
+
+  private val aspect: HandlerAspect[Any, AuthContext] =
     HandlerAspect.interceptIncomingHandler(Handler.fromFunctionZIO[Request] { request =>
-      CredentialExtraction.extract(
-        tokenInQuery = request.url.queryParams.hasQueryParam("access_token"),
-        authorization = request.headers.rawHeaders("Authorization").toList,
-        dpopEnabled = false
-      ) match {
-        case Left(error) =>
-          events.failed(error, "no usable credentials on request") *>
-            ZIO.fail(challenge(error, realm))
-        case Right((_, token)) =>
-          validator.validate(token).flatMap {
-            case Left(error) => ZIO.fail(challenge(error, realm))
-            case Right(ctx)  =>
-              bearerBindingFailure(ctx) match {
-                case None                  => ZIO.succeed((request, ctx))
-                case Some((error, detail)) =>
-                  events.failed(error, detail) *> ZIO.fail(challenge(error, realm))
-              }
-          }
-      }
+      authenticate(request).mapBoth(challenge, ctx => (request, ctx))
     })
 
-  /**
-    * The sender-constraint check for a token presented as Bearer, with neither DPoP nor a
-    * client-certificate source available.
-    */
-  private def bearerBindingFailure(ctx: AuthContext): Option[(AuthError, String)] =
-    ctx.confirmation match {
-      case None                            => None
-      case Some(ConfirmationClaim.DPoP(_)) =>
-        Some((AuthError.InvalidToken.DpopBindingRequired, "DPoP-bound token presented as Bearer"))
-      case Some(ConfirmationClaim.MutualTls(_)) =>
-        Some(
-          (
-            AuthError.InvalidToken.CertificateBindingFailed,
-            "certificate-bound token but no client certificate source is configured"
-          )
-        )
+  private def authenticate(request: Request): IO[AuthError, AuthContext] =
+    CredentialExtraction.extract(
+      tokenInQuery = request.url.queryParams.hasQueryParam("access_token"),
+      authorization = authorization(request),
+      dpopEnabled = dpop.isDefined
+    ) match {
+      case Left(error)            => refuse(error, "no usable credentials on request")
+      case Right((scheme, token)) =>
+        for {
+          ctx <- validator.validate(token).absolve
+          _   <- SenderConstraint.of(ctx, scheme, policy) match {
+                 case SenderConstraint.Accepted               => ZIO.unit
+                 case SenderConstraint.Refused(error, detail) => refuse(error, detail)
+                 case SenderConstraint.Proof(jkt)             =>
+                   // Without a verifier the DPoP scheme was already refused above.
+                   dpop.fold(
+                     refuse(
+                       AuthError.InvalidToken.WrongScheme,
+                       "DPoP scheme used but DPoP is not enabled"
+                     )
+                   )(_.verifyBinding(request, token, jkt))
+                 case SenderConstraint.Certificate(x5tS256) =>
+                   certificates
+                     .toRight(Mtls.NoSource)
+                     .flatMap(source => Mtls.verify(source.extract(request), x5tS256))
+                     .fold(refuse(_, _), ZIO.succeed(_))
+               }
+        } yield ctx
     }
+
+  /**
+    * RFC 9449 §8.2: every answer to a DPoP request carries a fresh nonce for the next one, so an
+    * active client is challenged only once. The request has already been decided, so when no nonce
+    * can be made the answer goes out without one, and the next request is challenged.
+    */
+  private def rotateNonce(
+      nonces: DpopNonceValidator
+  )(h: Handler[Any, Response, Request, Response]): Handler[Any, Response, Request, Response] =
+    Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
+      def withNonce(response: Response): UIO[Response] =
+        if (!usesDpop(request) || response.headers.rawHeaders(NonceHeader).nonEmpty)
+          ZIO.succeed(response)
+        else
+          nonces.createNonce.foldZIO(
+            e =>
+              ZIO
+                .logWarningCause("No DPoP nonce for this answer", Cause.fail(e))
+                .as(response),
+            nonce => ZIO.succeed(response.addHeader(NonceHeader, nonce.value: String))
+          )
+      h(request).foldZIO(withNonce(_).flip, withNonce)
+    })
+
+  private def usesDpop(request: Request): Boolean =
+    authorization(request).headOption
+      .flatMap(CredentialExtraction.tokenCredentialsOf)
+      .flatten
+      .exists(_._1.equalsIgnoreCase("DPoP"))
+
+  private def authorization(request: Request): List[String] =
+    request.headers.rawHeaders("Authorization").toList
+
+  private def refuse(error: AuthError, detail: String): IO[AuthError, Nothing] =
+    events.failed(error, detail) *> ZIO.fail(error)
 
   /**
     * The shared challenge for `error`, as a zio-http response.
     */
-  def challenge(error: AuthError, realm: String = "api"): Response = {
-    val rendered = AuthChallenge.of(error, realm, dpopAlgs = None)
+  private def challenge(error: AuthError): Response = {
+    val rendered = AuthChallenge.of(error, realm, dpop.map(_.advertisedAlgorithms))
     val headers  = Headers(rendered.headers.map { case (name, value) =>
       Header.Custom(name, value)
     }*)
@@ -82,5 +125,11 @@ object AccessTokenAuth {
         )
     }
   }
+
+}
+
+object AccessTokenAuth {
+
+  private val NonceHeader = "DPoP-Nonce"
 
 }

@@ -1,5 +1,6 @@
 package auth
 
+import java.time.Instant
 import java.util.concurrent.TimeoutException
 
 import scala.concurrent.duration.FiniteDuration
@@ -15,7 +16,27 @@ import zio.*
   * closed with `503`.
   */
 trait TokenDenylist {
+
   def isRevoked(tokenId: String): Task[Boolean]
+
+  /**
+    * Subject-wide revocations, if this denylist has them. `None` means it only knows single tokens.
+    */
+  def subjects: Option[SubjectRevocations] = None
+
+}
+
+/**
+  * "Every token `subject` was issued before `t` is revoked": what a role change, a password reset
+  * or "sign out everywhere" needs. See [[auth.revocation.SubjectCutoff]].
+  */
+trait SubjectRevocations {
+
+  /**
+    * The latest cut-off for `subject`, if any.
+    */
+  def revokedBefore(subject: String): Task[Option[Instant]]
+
 }
 
 object TokenDenylist {
@@ -54,12 +75,19 @@ object TokenDenylist {
       .expireAfterWrite(java.time.Duration.ofNanos(ttl.toNanos))
       .maximumSize(maxEntries)
       .build[String, java.lang.Boolean]()
-    tokenId =>
-      ZIO.suspendSucceed(Option(answers.getIfPresent(tokenId)) match {
-        case Some(revoked) => ZIO.succeed(revoked.booleanValue)
-        case None          =>
-          underlying.isRevoked(tokenId).tap(revoked => ZIO.succeed(answers.put(tokenId, revoked)))
-      })
+    new TokenDenylist {
+      // Not cached: subject cut-offs come from memory (see InvalidationStore).
+      override def subjects: Option[SubjectRevocations] = underlying.subjects
+
+      def isRevoked(tokenId: String): Task[Boolean] =
+        ZIO.suspendSucceed(Option(answers.getIfPresent(tokenId)) match {
+          case Some(revoked) => ZIO.succeed(revoked.booleanValue)
+          case None          =>
+            underlying
+              .isRevoked(tokenId)
+              .tap(revoked => ZIO.succeed(answers.put(tokenId, revoked)))
+        })
+    }
   }
 
 }

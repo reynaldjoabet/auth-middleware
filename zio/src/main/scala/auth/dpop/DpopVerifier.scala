@@ -1,0 +1,104 @@
+package auth
+package dpop
+
+import zio.{IO, UIO, ZIO}
+import zio.http.Request
+
+/**
+  * Verifies the DPoP proof (RFC 9449) sent with a DPoP-bound access token. The rules are
+  * [[DpopProofs]], shared with the http4s service; this adds the effects around them:
+  *
+  *   1. with `nonces` set, a proof without a valid nonce of ours is answered with a
+  *      `use_dpop_nonce` challenge
+  *   1. the proof is verified against the request, the token and the key the token is bound to
+  *   1. its `jti` is spent in `spentProofs`, so that it can't be used again
+  *
+  * A store that can't answer fails the request closed with `503`.
+  *
+  * @param nonces
+  *   without nonces, a proof an attacker keeps from reaching this service can be replayed later;
+  *   see [[SenderConstraintPolicy]]
+  */
+final class DpopVerifier(
+    proofs: DpopProofs,
+    spentProofs: DpopJtiStore,
+    val nonces: Option[DpopNonceValidator],
+    events: AuthEvents
+) {
+
+  val advertisedAlgorithms: String = proofs.advertisedAlgorithms
+
+  def verifyBinding(
+      request: Request,
+      accessToken: String,
+      boundTo: JwkThumbprint
+  ): IO[AuthError, Unit] =
+    for {
+      proof <- decided(proofs.parse(request.headers.rawHeaders("DPoP").toList))
+      nonce <- ZIO.foreach(nonces)(acceptedNonce(_, proof))
+      key   <- decided(
+               proofs.verify(
+                 proof,
+                 request.method.name,
+                 request.url.scheme.map(_.encode),
+                 request.url.hostPort.orElse(request.headers.rawHeaders("Host").headOption),
+                 request.url.path.encode,
+                 accessToken,
+                 boundTo,
+                 nonce
+               )
+             )
+      first <- spentProofs
+                 .markUsed(key, proofs.retention)
+                 .catchAll(e => unavailable("DPoP jti store", e))
+      _ <- refuse(
+             AuthError.InvalidDpopProof.Rejected,
+             "DPoP proof jti already used: replay detected"
+           ).unless(first)
+    } yield ()
+
+  private def acceptedNonce(
+      validator: DpopNonceValidator,
+      proof: DpopProof
+  ): IO[AuthError, String] =
+    validator
+      .validateNonce(proof.nonce)
+      .catchAll(e => unavailable("DPoP nonce store", e))
+      .flatMap(result =>
+        proofs.nonceOutcome(proof.nonce, result) match {
+          case Right(nonce) => ZIO.succeed(nonce)
+          case Left(detail) =>
+            validator.createNonce
+              .catchAll(e => unavailable("DPoP nonce store", e))
+              .flatMap { fresh =>
+                // A challenge is a normal part of the protocol, not a failure.
+                val challenge = AuthError.UseDpopNonce(fresh)
+                events.challenged(challenge, detail) *> ZIO.fail(challenge)
+              }
+        }
+      )
+
+  // The proof carries its own key, so checking it is CPU work only. Anything
+  // it throws is a bug, and stays a defect.
+  private def decided[A](step: => Either[(AuthError, String), A]): IO[AuthError, A] =
+    ZIO.suspendSucceed(step.fold(refuse(_, _), ZIO.succeed(_)))
+
+  private def unavailable(store: String, e: Throwable): IO[AuthError, Nothing] =
+    refuse(AuthError.ValidationUnavailable, s"$store unavailable: ${e.getMessage}")
+
+  private def refuse(error: AuthError, detail: String): IO[AuthError, Nothing] =
+    events.failed(error, detail) *> ZIO.fail(error)
+
+}
+
+object DpopVerifier {
+
+  def make(
+      config: DpopConfig,
+      spentProofs: DpopJtiStore,
+      nonces: Option[DpopNonceValidator],
+      events: AuthEvents
+  ): UIO[DpopVerifier] =
+    ZIO.succeed(new DpopVerifier(new DpopProofs(config), spentProofs, nonces, events))
+
+}

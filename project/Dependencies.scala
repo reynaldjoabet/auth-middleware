@@ -44,6 +44,9 @@ object Dependencies {
     val flyway   = "13.15.0"
     val postgres = "42.7.15"
 
+    // --- Tests against real servers ---
+    val testcontainers = "2.0.5"
+
     // --- Security ---
     val jwtScala         = "12.2.1"
     val bouncycastle     = "1.87"
@@ -65,6 +68,9 @@ object Dependencies {
     val datadog = "2.63.0"
     val kamon   = "2.8.1"
     val otel4s  = "1.3.0"
+    // The Java SDK and exporter, for both services.
+    val openTelemetry    = "1.69.1"
+    val zioOpenTelemetry = "3.2.0"
 
     // --- Config ---
     val pureconfig = "0.17.12"
@@ -202,6 +208,7 @@ object Dependencies {
   // DB
   lazy val quill     = "io.getquill"     %% "quill-jdbc-zio" % Version.quill
   lazy val magnum    = "com.augustnagro" %% "magnum"         % Version.magnum
+  lazy val magnumZio = "com.augustnagro" %% "magnumzio"      % Version.magnum
   lazy val skunkCore = "org.tpolecat"    %% "skunk-core"     % Version.skunk
 
   lazy val postgres = "org.postgresql" % "postgresql"  % Version.postgres
@@ -212,6 +219,16 @@ object Dependencies {
   // classpath flyway-core cannot resolve a jdbc:postgresql: url at all.
   lazy val flywayPostgres =
     "org.flywaydb" % "flyway-database-postgresql" % Version.flyway
+
+  // Real servers for tests, in Docker
+  lazy val testcontainers =
+    "org.testcontainers" % "testcontainers" % Version.testcontainers % Test
+
+  lazy val testcontainersPostgres =
+    "org.testcontainers" % "testcontainers-postgresql" % Version.testcontainers % Test
+
+  lazy val testcontainersKafka =
+    "org.testcontainers" % "testcontainers-kafka" % Version.testcontainers % Test
 
   // AWS v2
   lazy val ec2 = "software.amazon.awssdk" % "ec2" % Version.awsV2
@@ -278,6 +295,18 @@ object Dependencies {
     "org.typelevel" %% "otel4s-core" % Version.otel4s
 
   lazy val otelJava = "org.typelevel" %% "otel4s-oteljava" % Version.otel4s
+
+  lazy val zioOpenTelemetry =
+    "dev.zio" %% "zio-opentelemetry" % Version.zioOpenTelemetry
+
+  lazy val openTelemetryOtlp =
+    "io.opentelemetry" % "opentelemetry-exporter-otlp" % Version.openTelemetry % Runtime
+
+  lazy val openTelemetryAutoconfigure =
+    "io.opentelemetry" % "opentelemetry-sdk-extension-autoconfigure" % Version.openTelemetry % Runtime
+
+  lazy val openTelemetryTesting =
+    "io.opentelemetry" % "opentelemetry-sdk-testing" % Version.openTelemetry % Test
 
   // Redis/Valkey client (Sage) — recovered after the Dependencies.scala wipe.
   // 0.4.0 is built with Scala 3.9.0 and requires scala3-library_3 3.9.0, so it

@@ -2,44 +2,67 @@ package auth
 
 import java.util.concurrent.atomic.AtomicInteger
 
-import app.http.RequestIds
+import app.http.{RequestIds, ServerTracing}
 import zio.*
 import zio.http.*
+import zio.telemetry.opentelemetry.tracing.Tracing
 
 /**
   * The HTTP surface on zio-http, mirroring `app.http.HttpApi` + `app.http.Server`: open `/health`
   * and `/ready`, the protected `/me`, and the same outer layers in the same order —
   *
   * {{{
-  *   load shedding  ->  request timeout  ->  request id  ->  routes (+ auth aspect)
+  *   load shedding  ->  request timeout  ->  request id  ->  server span  ->  routes (+ auth)
   * }}}
   *
-  * Differences from the http4s service, none on the request path being compared: no OpenTelemetry,
-  * `/ready` does not ping Postgres, and there is no readiness drain on shutdown.
+  * Differences from the http4s service, none on the request path being compared: `/ready` reports
+  * on the revocation feed only, not on a database, and there is no readiness drain on shutdown.
   */
 object HttpApi {
 
   val ProbePaths: Set[String] = Set("/health", "/ready")
 
+  /**
+    * @param isReady
+    *   the check behind `/ready`: whether this node can judge revocations
+    * @param tracing
+    *   opens a server span per request; `None` opens none
+    * @param shed
+    *   run for every request refused by load shedding
+    */
   def routes(
-      validator: AccessTokenValidator,
-      events: AuthEvents,
-      http: HttpSettings
+      authentication: AccessTokenAuth,
+      http: HttpSettings,
+      isReady: UIO[Boolean] = ZIO.succeed(true),
+      tracing: Option[Tracing] = None,
+      shed: UIO[Unit] = ZIO.unit
   ): Routes[Any, Response] = {
     val open = Routes(
       Method.GET / "health" -> handler(Response.text("ok")),
-      Method.GET / "ready"  -> handler(Response.text("ready"))
+      Method.GET / "ready"  -> handler(
+        isReady.map(ready =>
+          if (ready) Response.text("ready")
+          else
+            Response
+              .text("the revocation feed is not current")
+              .status(Status.ServiceUnavailable)
+        )
+      )
     )
-    val secured = Routes(
-      Method.GET / "me" -> handler { (_: Request) =>
-        withContext((ctx: AuthContext) => Response.text(s"sub=${ctx.subject}"))
-      }
-    ) @@ AccessTokenAuth.aspect(validator, events)
+    val secured = authentication.middleware(
+      Routes(
+        Method.GET / "me" -> handler { (_: Request) =>
+          withContext((ctx: AuthContext) => Response.text(s"sub=${ctx.subject}"))
+        }
+      )
+    )
 
     val inFlight = new AtomicInteger(0)
     (open ++ secured).transform(h =>
-      loadShedding(inFlight, http.maxInFlight)(
-        timeout(Duration.fromScala(http.requestTimeout))(requestId(h))
+      loadShedding(inFlight, http.maxInFlight, shed)(
+        timeout(Duration.fromScala(http.requestTimeout))(
+          requestId(tracing.fold(h)(ServerTracing(_, ProbePaths)(h)))
+        )
       )
     )
   }
@@ -83,14 +106,14 @@ object HttpApi {
     * At most `max` requests in flight; the excess gets an immediate `503` + `Retry-After: 1`. Probe
     * paths are exempt (see `app.http.LoadShedding`).
     */
-  def loadShedding(inFlight: AtomicInteger, max: Int)(h: H): H =
+  def loadShedding(inFlight: AtomicInteger, max: Int, shed: UIO[Unit] = ZIO.unit)(h: H): H =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
       if (ProbePaths.contains(request.path.encode)) h(request)
       else
         ZIO.suspendSucceed {
           if (inFlight.incrementAndGet() > max) {
             inFlight.decrementAndGet()
-            ZIO.succeed(
+            shed.as(
               Response(
                 status = Status.ServiceUnavailable,
                 headers = Headers("Retry-After" -> "1", "Cache-Control" -> "no-store")

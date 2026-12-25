@@ -59,8 +59,8 @@ lazy val root = (project in file("."))
       Dependencies.postgres       % Runtime,
       Dependencies.logback        % Runtime,
       otelJava,
-      "io.opentelemetry" % "opentelemetry-exporter-otlp"               % "1.69.1" % Runtime,
-      "io.opentelemetry" % "opentelemetry-sdk-extension-autoconfigure" % "1.69.1" % Runtime,
+      openTelemetryOtlp,
+      openTelemetryAutoconfigure,
       Dependencies.sageClientCe,
       skunkCore,
       guice,
@@ -152,9 +152,9 @@ lazy val core = (project in file("core"))
     publish / skip := true
   )
 
-// The same Bearer-token middleware on ZIO + zio-http, to compare runtimes (see
-// README "http4s vs ZIO"). Built on core only: it differs from the http4s
-// service just in effect system, HTTP server and Redis client.
+// The same service on ZIO + zio-http, to compare runtimes (see README "http4s vs
+// ZIO"). Built on core only: it differs from the http4s service in its effect
+// system and in its HTTP, Redis, Postgres, Kafka and OpenTelemetry libraries.
 lazy val zio = (project in file("zio"))
   .dependsOn(core % "compile->compile;test->test")
   .enablePlugins(JavaAppPackaging)
@@ -167,15 +167,36 @@ lazy val zio = (project in file("zio"))
       Dependencies.zioConfig,
       Dependencies.zioConfigMagnolia,
       Dependencies.zioConfigTypesafe,
+      Dependencies.zioKafka,
+      Dependencies.magnumZio,
+      Dependencies.hikaricp,
+      Dependencies.postgres % Runtime,
+      Dependencies.zioOpenTelemetry,
+      openTelemetryOtlp,
+      openTelemetryAutoconfigure,
+      openTelemetryTesting,
       scribe,
       // Routes Netty's and the Redis client's slf4j logging into scribe.
       scribeSlf4j2,
       zioTest,
+      Dependencies.bouncycastle   % Test,
+      Dependencies.flyway         % Test,
+      Dependencies.flywayPostgres % Test,
+      testcontainers,
+      testcontainersPostgres,
+      testcontainersKafka,
       zioTestSbt
     ),
-    scalaVersion             := "3.9.0",
-    Compile / mainClass      := Some("auth.Main"),
+    scalaVersion        := "3.9.0",
+    Compile / mainClass := Some("auth.Main"),
+    // The tests run the real migrations, which the http4s service ships.
+    Test / unmanagedResourceDirectories +=
+      (LocalRootProject / baseDirectory).value / "src" / "main" / "resources" / "db",
+    // Its own JVM, so that its containers are removed when the tests end.
+    Test / fork              := true,
     Universal / javaOptions ++= Seq(
+      // Without this the packaged service's OpenTelemetry does nothing.
+      "-Dotel.java.global-autoconfigure.enabled=true",
       "-J-XX:MaxRAMPercentage=75",
       "-J-XX:+ExitOnOutOfMemoryError"
     ),

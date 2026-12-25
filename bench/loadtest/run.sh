@@ -13,9 +13,9 @@
 #                                                 (for profiling; kill to stop)
 #   SERVER_OPTS="-Dcats.effect.tracing.mode=none" bench/loadtest/run.sh
 #   SERVICE=zio bench/loadtest/run.sh           # the ZIO build (module zio);
-#                                                 Bearer only, so no DPoP scenarios
-#   OTEL_SDK_DISABLED=true bench/loadtest/run.sh  # OpenTelemetry off (the ZIO
-#                                                 build has none; use for A/B)
+#                                                 with STORE=redis only: it doesn't
+#                                                 create the Postgres tables itself
+#   OTEL_SDK_DISABLED=true bench/loadtest/run.sh  # OpenTelemetry off
 #   STORE=postgres bench/loadtest/run.sh        # shared auth state (denylist,
 #                                                 DPoP jtis and nonces) in
 #                                                 Postgres instead of Redis
@@ -233,7 +233,6 @@ restart_with_nonces() { # enabled mode
   start_server
 }
 
-if [[ "$SERVICE" == "http4s" ]]; then
 log "Minting $PROOFS single-use DPoP proofs (valid for 60 s)"
 mint 0 "$PROOFS"
 dpop_run "4a. DPoP, no server nonce (ES256 verify + $STORE single-use write on the jti)"
@@ -261,7 +260,6 @@ mint 0 "$((HARVESTED < PROOFS ? HARVESTED : PROOFS))" "$WORK/nonces.txt"
 dpop_run "4c. DPoP, $STORE single-use nonce (consume + mint per request, in-memory jti)"
 
 restart_with_nonces false stateless
-fi
 
 log "Restarting the service with the verified-token cache off"
 stop_server

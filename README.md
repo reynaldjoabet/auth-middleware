@@ -2161,19 +2161,19 @@ The repository has three modules:
 
 | Module | What it is | Depends on |
 |---|---|---|
-| `core` (artifact `auth-core`) | Framework-independent auth core: refined types, `TokenVerification` (key source, Nimbus processor, claims → `AuthContext`, failure classification, verified-token cache), `CredentialExtraction` (`Authorization` parsing), `AuthChallenge` (status, `WWW-Authenticate` and body for every error), `RequestIds`. Its only libraries are Nimbus, Caffeine and Iron. | nothing in this repo |
+| `core` (artifact `auth-core`) | Framework-independent auth core: refined types, `TokenVerification` (key source, Nimbus processor, claims → `AuthContext`, failure classification, verified-token cache), `CredentialExtraction` (`Authorization` parsing), `AuthChallenge` (status, `WWW-Authenticate` and body for every error), DPoP proof checks and stateless nonces (`DpopProofs`, `StatelessNonces`), certificate thumbprints and trusted proxies (`Mtls`, `TrustedProxies`), the token-binding decision (`SenderConstraint`), introspection requests and answers (`IntrospectionExchange`), the Kafka message format and each node's copy of the invalidations (`InvalidationCodec`, `InvalidationCopy`), `RequestIds`. Its only libraries are Nimbus, Caffeine and Iron. | nothing in this repo |
 | root | The http4s + cats-effect service (plus the Play annotation layer). Config: pureconfig. Logging: SLF4J → scribe. | `core` |
-| `zio` | The same Bearer-token middleware on ZIO 2 + zio-http 3 (Netty). Config: zio-config, derived from the case classes and Iron types in `auth.ServiceConfig`. Logging: scribe (`auth.Logging`). Tests: zio-test. | `core` only |
+| `zio` | The same service on ZIO 2 + zio-http 3 (Netty): Bearer, DPoP and certificate-bound tokens, introspection, shared state in Redis or Postgres (Magnum), invalidations from Kafka (zio-kafka), OpenTelemetry (zio-opentelemetry). Config: zio-config, derived from the case classes and Iron types in `auth.ServiceConfig`. Logging: scribe (`auth.Logging`). Tests: zio-test. | `core` only |
 
-`core` has no HTTP library, effect system, config or logging dependency; each service brings its own. The two services never depend on each other, so each has its own `auth.AccessTokenAuth`, `auth.AuthEvents` and so on without clashing. Everything that decides an outcome comes from `core`, so they differ only in effect system, HTTP server, Redis client, config loading and logging.
+`core` has no HTTP library, effect system, config or logging dependency; each service brings its own. The two services never depend on each other, so each has its own `auth.AccessTokenAuth`, `auth.AuthEvents` and so on without clashing. Everything that decides an outcome comes from `core`, so they differ only in effect system, config loading, logging, and their HTTP, Redis, Postgres, Kafka and OpenTelemetry libraries.
 
 `CredentialExtraction` ports the `Authorization` grammar from http4s-core rule for rule, including its backtracking behaviour, so `core` doesn't depend on http4s. `AuthorizationFastPathSpec` in the http4s service checks the port against http4s's own parser on hand-picked edge cases and 200,000 random headers.
 
-The ZIO service reads its own `zio/src/main/resources/application.conf`, which has the same keys and environment variables as the http4s service's, limited to what it uses. It doesn't need `DB_PASSWORD`. `auth.Logging` sets up one scribe console handler at `LOG_LEVEL`. `ZIO.log*` calls reach it through a `ZLogger` bridge, with annotations and spans printed as ` [key=value …]`. Netty and the Redis client reach it through `scribe-slf4j2`.
+The ZIO service reads its own `zio/src/main/resources/application.conf`, which has the same keys and environment variables as the http4s service's, limited to what it uses. It needs `DB_PASSWORD` only with `STORE_BACKEND=postgres`. `auth.Logging` sets up one scribe console handler at `LOG_LEVEL`. `ZIO.log*` calls reach it through a `ZLogger` bridge, with annotations and spans printed as ` [key=value …]`. Netty and the Redis client reach it through `scribe-slf4j2`.
 
-`Conformance` in `core`'s tests is one list of 15 requests: valid, missing, forged, expired, query-string, duplicate headers, wrong scheme, unparseable, both `cnf` bindings, revoked, store down, oversized, lowercase scheme. It states the outcome each must produce, and each service runs it against its own middleware (`ConformanceSpec` in each module). Since both pass the same expectations, they make the same decisions.
+`Conformance` in `core`'s tests is one list of requests: Bearer tokens (valid, missing, forged, expired, revoked, oversized, sent twice or in the query string, store down), DPoP proofs (wrong key, method, URL or token, replayed, without a nonce) and client certificates (right, wrong, from an untrusted peer). It states the outcome each must produce, and each service runs it against its own middleware (`ConformanceSpec` in each module). Since both pass the same expectations, they make the same decisions.
 
-Run it with `SERVICE=zio bench/loadtest/run.sh`. Same machine as above, OpenTelemetry off for both (`OTEL_SDK_DISABLED=true`, as the ZIO build has none), 48 connections, best clean run of each:
+Run it with `SERVICE=zio bench/loadtest/run.sh`. Same machine as above, OpenTelemetry off for both (`OTEL_SDK_DISABLED=true`), 48 connections, best clean run of each. Measured before the ZIO service had DPoP, mTLS, introspection and OpenTelemetry, and not repeated since:
 
 | Scenario | http4s + Ember | ZIO + zio-http | ZIO ÷ http4s |
 |---|---|---|---|
@@ -2185,7 +2185,14 @@ Run it with `SERVICE=zio bench/loadtest/run.sh`. Same machine as above, OpenTele
 
 The gap is the HTTP layer. zio-http drives Netty directly, while Ember parses and writes through fs2 streams, so the bare-server ceiling differs by about 1.8×. The more a request's time goes to shared work, the smaller the gap: with the cache off, the RS256 check (the same Nimbus code in both) dominates, and the ratio drops to 1.4×. zio-http's `avoidContextSwitching` made no consistent difference. zio-http also listens with Netty's backlog (the OS maximum) rather than the JDK's 50, so it doesn't have Ember's limit on simultaneous new connections.
 
-What the ZIO build does not do: DPoP, introspection, mTLS, OpenTelemetry, and the readiness drain on shutdown. It is a like-for-like comparison of the Bearer path, not a replacement for the service.
+What still differs in the ZIO service:
+
+- **No migrations.** With the Postgres backend it checks that the tables exist and refuses to start without them; apply the http4s service's `src/main/resources/db/migration` first.
+- **One Postgres statement per call.** The http4s service answers many concurrent calls with one statement (`Batcher`), so the ZIO service needs more connections (`STORE_PG_SESSIONS`) for the same load. This hasn't been load tested.
+- **`/ready` reports on the Kafka feed only**, not on a database.
+- **No readiness drain on shutdown.**
+
+Its tests start Valkey, Postgres 19 and Kafka in Docker (Testcontainers), so `zio/testFull` needs a running Docker.
 
 ### Redis or Postgres for the shared auth state
 

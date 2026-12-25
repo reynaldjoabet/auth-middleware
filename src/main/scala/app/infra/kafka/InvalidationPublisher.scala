@@ -4,7 +4,7 @@ import cats.effect.{Async, Resource}
 import cats.syntax.all.*
 import fs2.kafka.{Acks, KafkaProducer, ProducerSettings, Serializer}
 
-import auth.revocation.TokenInvalidation
+import auth.revocation.{InvalidationCodec, TokenInvalidation}
 
 /**
   * The publishing side, for the token service (or an admin tool) to emit invalidations in the wire

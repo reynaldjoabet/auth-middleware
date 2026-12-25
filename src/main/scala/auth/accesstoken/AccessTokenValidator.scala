@@ -9,7 +9,7 @@ import com.github.benmanes.caffeine.cache.Cache
 import com.nimbusds.jose.jwk.source.JWKSource
 import com.nimbusds.jose.proc.SecurityContext
 import com.nimbusds.jwt.proc.DefaultJWTProcessor
-import auth.revocation.{SubjectRevocations, TokenDenylist, TokenIntrospection}
+import auth.revocation.{SubjectCutoff, TokenDenylist, TokenIntrospection}
 
 /**
   * Validates OAuth 2.0 JWT access tokens (RFC 9068 profile).
@@ -248,7 +248,7 @@ object AccessTokenValidator {
           case None           => Sync[F].pure(None)
           case Some(subjects) =>
             subjects.revokedBefore(ctx.subject.value).map {
-              case Some(before) if SubjectRevocations.covers(before, ctx.issuedAt) =>
+              case Some(before) if SubjectCutoff.covers(before, ctx.issuedAt) =>
                 Some(s"tokens of subject ${ctx.subject} issued before $before are revoked")
               case _ => None
             }

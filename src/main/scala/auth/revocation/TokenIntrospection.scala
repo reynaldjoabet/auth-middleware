@@ -1,10 +1,7 @@
 package auth
 package revocation
 
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.Base64
 
 import scala.concurrent.duration.*
 
@@ -14,12 +11,11 @@ import cats.effect.syntax.monadCancel.*
 import cats.effect.syntax.temporal.*
 import cats.syntax.all.*
 
+import auth.accesstoken.TokenVerification
 import com.github.benmanes.caffeine.cache.Caffeine
-import io.circe.Json
-import org.http4s.{BasicCredentials, MediaRange, Method, Request, Uri, UrlForm}
-import org.http4s.circe.*
+import org.http4s.{Header, Method, Request, Uri, UrlForm}
 import org.http4s.client.Client
-import org.http4s.headers.{Accept, Authorization}
+import org.typelevel.ci.CIString
 
 /**
   * Revocation checking via OAuth 2.0 Token Introspection (RFC 7662) — the Duende pattern for
@@ -47,17 +43,8 @@ trait TokenIntrospection[F[_]] {
 
 object TokenIntrospection {
 
-  enum Result derives CanEqual {
-
-    case Active
-    case Inactive
-
-    /**
-      * Endpoint unreachable / non-success / unparsable — fail closed upstream.
-      */
-    case Unavailable
-
-  }
+  type Result = IntrospectionResult
+  val Result = IntrospectionResult
 
   /**
     * @param endpoint
@@ -100,6 +87,14 @@ object TokenIntrospection {
     require(cacheTtl >= Duration.Zero, "cacheTtl must not be negative")
     require(requestTimeout > Duration.Zero, "requestTimeout must be positive")
 
+    private[revocation] def exchange: IntrospectionExchange =
+      new IntrospectionExchange(
+        privateKeyJwt.fold(IntrospectionClient.Secret(clientId, clientSecret))(
+          IntrospectionClient.SignedAssertion(clientId, _)
+        ),
+        jwtResponse
+      )
+
   }
 
   /**
@@ -116,7 +111,8 @@ object TokenIntrospection {
       client: Client[F]
   ): F[TokenIntrospection[F]] =
     Async[F].delay {
-      val cache = Option.when(config.cacheTtl > Duration.Zero)(
+      val exchange = config.exchange
+      val cache    = Option.when(config.cacheTtl > Duration.Zero)(
         Caffeine
           .newBuilder()
           .expireAfterWrite(
@@ -133,7 +129,7 @@ object TokenIntrospection {
         def check(rawToken: String): F[Result] =
           Async[F]
             .delay {
-              val key = tokenKey(rawToken)
+              val key = TokenVerification.tokenKey(rawToken)
               (key, cache.flatMap(c => Option(c.getIfPresent(key))))
             }
             .flatMap {
@@ -164,70 +160,23 @@ object TokenIntrospection {
             }
           }
 
-        private def introspect(rawToken: String): F[Result] = {
-          // token_type_hint (RFC 7662 §2.1) spares the AS a lookup fan-out
-          val fields  = List("token" -> rawToken, "token_type_hint" -> "access_token")
-          val request = config.privateKeyJwt match {
-            // RFC 7523 / RFC 10070: a fresh signed assertion in the form.
-            case Some(pkj) =>
-              Async[F]
-                .delay(pkj.formFields(config.clientId))
-                .map(auth =>
-                  Request[F](Method.POST, config.endpoint).withEntity(UrlForm(fields ++ auth*))
-                )
-            case None =>
+        private def introspect(rawToken: String): F[Result] =
+          Async[F]
+            .delay(
               Request[F](Method.POST, config.endpoint)
-                .withEntity(UrlForm(fields*))
-                .putHeaders(Authorization(BasicCredentials(config.clientId, config.clientSecret)))
-                .pure[F]
-          }
-          val asked = config.jwtResponse.fold(request)(_ =>
-            request.map(
-              _.putHeaders(
-                Accept(MediaRange.parse(JwtIntrospectionResponse.MediaType).toOption.get)
-              )
+                .withEntity(UrlForm(exchange.form(rawToken)*))
+                .putHeaders(
+                  exchange.headers.map((name, value) => Header.Raw(CIString(name), value))*
+                )
             )
-          )
-
-          asked
             .flatMap(client.run(_).use { response =>
-              if (!response.status.isSuccess) Result.Unavailable.pure[F].widen
-              else
-                config.jwtResponse match {
-                  // RFC 9701: only a verified, signed answer counts. Plain JSON
-                  // (an AS that ignored Accept) is not trusted.
-                  case Some(expected) =>
-                    response.as[String].flatMap { body =>
-                      Async[F]
-                        .blocking(expected.verify(body, config.clientId))
-                        .map {
-                          case Some(true)  => Result.Active
-                          case Some(false) => Result.Inactive
-                          case None        => Result.Unavailable
-                        }
-                    }
-                  case None =>
-                    response
-                      .as[Json]
-                      .map(_.hcursor.get[Boolean]("active").getOrElse(false))
-                      .map(active => if (active) Result.Active else Result.Inactive)
-                }
+              response
+                .as[String]
+                .flatMap(body => Async[F].blocking(exchange.answer(response.status.code, body)))
             })
             .timeout(config.requestTimeout)
             .handleError(_ => Result.Unavailable)
-        }
       }
     }
-
-  /**
-    * Cache key: base64url(SHA-256(token)) — the raw token never sits in memory beyond the request
-    * that carried it.
-    */
-  private def tokenKey(rawToken: String): String =
-    Base64.getUrlEncoder.withoutPadding.encodeToString(
-      MessageDigest
-        .getInstance("SHA-256")
-        .digest(rawToken.getBytes(StandardCharsets.US_ASCII))
-    )
 
 }

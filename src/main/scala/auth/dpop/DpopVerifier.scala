@@ -1,74 +1,13 @@
 package auth
 package dpop
 
-import java.net.URI
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.text.ParseException
-
-import scala.concurrent.duration.*
-import scala.jdk.CollectionConverters.*
-
 import cats.effect.{Resource, Sync}
 import cats.syntax.all.*
 
-import com.nimbusds.jose.{JOSEException, JWSAlgorithm}
-import com.nimbusds.jose.util.Base64URL
-import com.nimbusds.jwt.SignedJWT
-import com.nimbusds.oauth2.sdk.dpop.verifiers.{
-  AccessTokenValidationException,
-  DPoPIssuer,
-  DPoPProtectedResourceRequestVerifier,
-  InvalidDPoPProofException
-}
-import com.nimbusds.oauth2.sdk.dpop.JWKThumbprintConfirmation
-import com.nimbusds.oauth2.sdk.token.DPoPAccessToken
-import com.nimbusds.openid.connect.sdk.Nonce
+import com.nimbusds.jose.JWSAlgorithm
 import org.http4s.headers.Host
 import org.http4s.Request
 import org.typelevel.ci.*
-
-/**
-  * Configuration for DPoP proof validation (RFC 9449).
-  *
-  * @param allowedAlgorithms
-  *   permitted proof signature algorithms. Must be from the EC or RSA family: the Nimbus DPoP
-  *   verifier supports those only (notably NOT EdDSA). The default (ES256, PS256) matches the FAPI
-  *   2.0 profile minus EdDSA.
-  * @param proofMaxAge
-  *   how far in the past a proof's `iat` may lie. Proofs are meant to be minted per request, so
-  *   keep this tight.
-  * @param clockSkew
-  *   tolerated clock difference for the `iat` checks
-  * @param maxProofLength
-  *   hard upper bound on the proof JWT, to bound parsing work
-  * @param assumeTls
-  *   when the request URI carries no scheme (TLS terminated by a proxy), assume `https` when
-  *   reconstructing the request URI for the `htu` check
-  */
-final case class DpopConfig(
-    allowedAlgorithms: Set[JWSAlgorithm] = Set(JWSAlgorithm.ES256, JWSAlgorithm.PS256),
-    proofMaxAge: FiniteDuration = 60.seconds,
-    clockSkew: FiniteDuration = 30.seconds,
-    maxProofLength: Int = 4096,
-    assumeTls: Boolean = true
-) {
-
-  require(
-    allowedAlgorithms.nonEmpty,
-    "at least one DPoP algorithm must be allowed"
-  )
-  require(
-    allowedAlgorithms.forall(a =>
-      JWSAlgorithm.Family.EC.contains(a) || JWSAlgorithm.Family.RSA.contains(a)
-    ),
-    "DPoP proof algorithms must be from the EC or RSA family; the Nimbus DPoP " +
-      "verifier supports neither EdDSA nor HMAC (RFC 9449 §4.2 asymmetric only)"
-  )
-  require(proofMaxAge > Duration.Zero, "proofMaxAge must be positive")
-  require(maxProofLength > 0, "maxProofLength must be positive")
-
-}
 
 /**
   * Verifies DPoP proofs (RFC 9449) presented alongside DPoP-bound access tokens.
@@ -98,8 +37,8 @@ trait DpopVerifier[F[_]] {
   /**
     * Verify that the DPoP proof is bound correctly to this request and the access token.
     *
-    * Assumes the proof has already been validated as a JWT via [[DpopProofValidator]]. This method
-    * checks the DPoP-specific business logic:
+    * The rules are [[DpopProofs]], shared with the ZIO service; this adds the effects, the nonce
+    * check and the single-use `jti` store:
     *   - Key binding (proof's JWK thumbprint matches token's `cnf.jkt`)
     *   - Request binding (proof's `htm`/`htu` match this request's method/URI)
     *   - Proof freshness (proof's `iat` is recent)
@@ -134,50 +73,14 @@ object DpopVerifier {
     */
   def accessTokenHash(accessToken: String): String = DpopKeys.accessTokenHash(accessToken)
 
-  private def sha256(bytes: Array[Byte]): Array[Byte] =
-    MessageDigest.getInstance("SHA-256").digest(bytes)
-
   /**
-    * Reconstruct the request URI for the RFC 9449 `htu` comparison. Behind a TLS-terminating proxy
-    * the request often has no scheme/authority of its own, so the scheme falls back to `https` (per
-    * [[DpopConfig.assumeTls]]) and the authority to the `Host` header. Nimbus strips any
-    * query/fragment itself.
-    */
-  private def requestUri[F[_]](req: Request[F], assumeTls: Boolean): URI = {
-    val scheme =
-      req.uri.scheme.map(_.value).getOrElse(if (assumeTls) "https" else "http")
-    val authority = req.uri.authority
-      .map(_.renderString)
-      .orElse(
-        req.headers.get[Host].map(h => h.host + h.port.fold("")(p => ":" + p))
-      )
-      .getOrElse("")
-    val rawPath = req.uri.path.renderString
-    val path    = if (rawPath.isEmpty) "/" else rawPath
-    URI.create(s"$scheme://$authority$path")
-  }
-
-  private val NonceClaim = "nonce"
-
-  /**
-    * Store key for a spent jti: base64url(SHA-256(thumbprint + " " + jti)). Both parts are
-    * client-influenced, so hashing gives a fixed-length, injection-safe key; the thumbprint is
-    * base64url (no space), so the separator keeps distinct pairs from colliding.
-    */
-  private[dpop] def jtiKey(thumbprint: String, jti: String): String =
-    Base64URL
-      .encode(sha256((thumbprint + " " + jti).getBytes(StandardCharsets.UTF_8)))
-      .toString
-
-  /**
-    * Production verifier, delegating the cryptographic and claims checks to the Nimbus SDK's
-    * [[DPoPProtectedResourceRequestVerifier]].
+    * Production verifier over [[DpopProofs]].
     *
     * Replay protection has two layers:
-    *   - jti single-use via a [[DpopJtiStore]], checked as an effect *after* Nimbus has verified
-    *     the proof (Nimbus's own synchronous checker is disabled). Defaults to a per-node in-memory
-    *     store. Behind a load balancer pass a shared store (e.g. Redis) so a replayed proof is
-    *     caught whichever node it lands on. A store failure fails closed as `503`.
+    *   - jti single-use via a [[DpopJtiStore]], checked as an effect *after* the proof has
+    *     verified. Defaults to a per-node in-memory store. Behind a load balancer pass a shared
+    *     store (e.g. Redis) so a replayed proof is caught whichever node it lands on. A store
+    *     failure fails closed as `503`.
     *   - `dpopNonceValidator`: when supplied, RS-provided nonces (RFC 9449 §8-9) are *required* on
     *     every proof. This is the FAPI 2.0 fix for DPoP Proof Replay — jti single-use alone cannot
     *     stop a network attacker who blocks the honest request, since the RS never sees the
@@ -195,266 +98,114 @@ object DpopVerifier {
       dpopNonceValidator: Option[DpopNonceValidator[F]] = None,
       jtiStore: Option[DpopJtiStore[F]] = None
   ): Resource[F, DpopVerifier[F]] =
-    Resource
-      .eval(jtiStore.fold(DpopJtiStore.inMemory[F])(Sync[F].pure))
-      .evalMap { store =>
-        Sync[F].delay {
-          // Nimbus mutates the algorithm set (retainAll) during construction, so
-          // it must be a mutable java.util.Set — a wrapped immutable Scala Set
-          // would throw UnsupportedOperationException.
-          val algs = new java.util.LinkedHashSet[JWSAlgorithm](
-            config.allowedAlgorithms.asJava
-          )
-          // `null` single-use checker: Nimbus then skips jti tracking, which
-          // `store` does effectfully once the proof has verified.
-          val nimbus = new DPoPProtectedResourceRequestVerifier(
-            algs,
-            config.clockSkew.toSeconds,
-            config.proofMaxAge.toSeconds,
-            null
-          )
-          (nimbus, store)
+    Resource.eval(
+      (
+        Sync[F].delay(new DpopProofs(config)),
+        jtiStore.fold(DpopJtiStore.inMemory[F])(Sync[F].pure)
+      ).mapN(new Impl[F](_, _, dpopNonceValidator, events))
+    )
+
+  private final class Impl[F[_]: Sync](
+      proofs: DpopProofs,
+      store: DpopJtiStore[F],
+      val dpopNonceValidator: Option[DpopNonceValidator[F]],
+      events: AuthEvents[F]
+  ) extends DpopVerifier[F] {
+
+    val algorithms: Set[JWSAlgorithm] = proofs.algorithms
+
+    def verifyBinding(
+        req: Request[F],
+        accessToken: String,
+        cnfKeyThumbprint: JwkThumbprint
+    ): F[Either[AuthError, Unit]] =
+      Sync[F]
+        .delay(proofs.parse(req.headers.get(DpopHeader).fold(Nil)(_.toList.map(_.value))))
+        .flatMap {
+          case Left((error, detail)) => fail(error, detail)
+          case Right(proof)          =>
+            dpopNonceValidator match {
+              case None            => verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, None)
+              case Some(validator) =>
+                // A nonce store we cannot reach proves nothing: fail closed
+                // with 503, as for every other auth dependency.
+                validator.validateNonce(proof.nonce).attempt.flatMap {
+                  case Left(e)       => nonceStoreUnavailable(e)
+                  case Right(result) =>
+                    proofs.nonceOutcome(proof.nonce, result) match {
+                      case Left(detail) => challenge(validator, detail)
+                      case Right(nonce) =>
+                        verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, Some(nonce))
+                    }
+                }
+            }
         }
-      }
-      .map { case (nimbus, store) =>
-        // A spent jti must outlive every instant at which its proof could still
-        // be accepted: max age plus skew on the iat check.
-        val retention = config.proofMaxAge + config.clockSkew
-        // Alias: inside the anonymous class `dpopNonceValidator` is the trait member, which
-        // would self-reference the parameter it is meant to expose.
-        val defaultDpopNonceValidator = dpopNonceValidator
-        new DpopVerifier[F] {
 
-          val algorithms: Set[JWSAlgorithm] = config.allowedAlgorithms
-
-          val dpopNonceValidator: Option[DpopNonceValidator[F]] =
-            defaultDpopNonceValidator
-
-          def verifyBinding(
-              req: Request[F],
-              accessToken: String,
-              cnfKeyThumbprint: JwkThumbprint
-          ): F[Either[AuthError, Unit]] =
-            req.headers.get(DpopHeader) match {
-              case None =>
+    // `delay`, not `blocking`: the proof carries its own key, so this is CPU work
+    // only. The jti is spent after it (RFC 9449 §11.1); a proof we cannot prove
+    // unused is not accepted.
+    private def verifyAndSpend(
+        req: Request[F],
+        accessToken: String,
+        cnfKeyThumbprint: JwkThumbprint,
+        proof: DpopProof,
+        nonce: Option[String]
+    ): F[Either[AuthError, Unit]] =
+      Sync[F]
+        .delay(
+          proofs.verify(
+            proof,
+            req.method.name,
+            req.uri.scheme.map(_.value),
+            authorityOf(req),
+            req.uri.path.renderString,
+            accessToken,
+            cnfKeyThumbprint,
+            nonce
+          )
+        )
+        .flatMap {
+          case Left((error, detail)) => fail(error, detail)
+          case Right(key)            =>
+            store.markUsed(key, proofs.retention).attempt.flatMap {
+              case Right(true)  => ().asRight[AuthError].pure[F]
+              case Right(false) =>
                 fail(
-                  AuthError.InvalidDpopProof.Missing,
-                  "no DPoP header on request"
+                  AuthError.InvalidDpopProof.Rejected,
+                  "DPoP proof jti already used: replay detected"
                 )
-              case Some(values) if values.tail.nonEmpty =>
-                fail(
-                  AuthError.InvalidDpopProof.Malformed,
-                  "multiple DPoP headers on request"
-                )
-              case Some(values) =>
-                val proofStr = values.head.value
-                if (proofStr.length > config.maxProofLength)
-                  fail(
-                    AuthError.InvalidDpopProof.Malformed,
-                    s"proof length ${proofStr.length}"
-                  )
-                else
-                  Sync[F].delay(SignedJWT.parse(proofStr)).attempt.flatMap {
-                    case Left(e: ParseException) =>
-                      fail(
-                        AuthError.InvalidDpopProof.Malformed,
-                        Option(e.getMessage).getOrElse("parse error")
-                      )
-                    case Left(other)  => Sync[F].raiseError(other)
-                    case Right(proof) =>
-                      // RFC 9449 §8-9: when nonces are enforced, only a proof
-                      // carrying a fresh, single-use, server-issued nonce is
-                      // acceptable — the FAPI 2.0 fix for DPoP Proof Replay.
-                      dpopNonceValidator match {
-                        case None =>
-                          verifyDpopProof(
-                            req,
-                            accessToken,
-                            cnfKeyThumbprint,
-                            proof,
-                            validatedNonce = null
-                          )
-                        case Some(validator) =>
-                          val presented = nonceClaimOf(proof)
-                          // A nonce store we cannot reach proves nothing: fail
-                          // closed with 503, as for every other auth dependency.
-                          validator.validateNonce(presented).attempt.flatMap {
-                            case Left(e) =>
-                              fail(
-                                AuthError.ValidationUnavailable,
-                                s"DPoP nonce store unavailable: ${e.getMessage}"
-                              )
-                            case Right(result) =>
-                              (presented, result) match {
-                                case (
-                                      Some(value),
-                                      NonceValidationResult.Valid
-                                    ) =>
-                                  verifyDpopProof(
-                                    req,
-                                    accessToken,
-                                    cnfKeyThumbprint,
-                                    proof,
-                                    validatedNonce = new Nonce(value)
-                                  )
-                                case (None, NonceValidationResult.Valid) =>
-                                  // defensive: no implementation may accept an
-                                  // absent nonce as Valid
-                                  challenge(
-                                    validator,
-                                    "validator accepted an absent nonce; re-challenging"
-                                  )
-                                case (_, NonceValidationResult.Missing) =>
-                                  challenge(
-                                    validator,
-                                    "proof carries no nonce; issued challenge"
-                                  )
-                                case (_, NonceValidationResult.Invalid) =>
-                                  challenge(
-                                    validator,
-                                    "nonce unknown, expired or already used; issued challenge"
-                                  )
-                              }
-                          }
-                      }
-                  }
-            }
-
-          /**
-            * Cryptographic + claims verification of the proof, delegated to Nimbus: signature
-            * (against the proof's own JWK header), key binding (thumbprint vs `cnfKeyThumbprint`),
-            * request binding (`htm`/`htu`), freshness (`iat`) and access token hash (`ath`). Only a
-            * proof that passes all of that spends its jti in [[DpopJtiStore]].
-            *
-            * @param cnfKeyThumbprint
-            *   the JWK thumbprint from the access token's `cnf.jkt` claim; the proof's key must
-            *   hash to exactly this value
-            * @param validatedNonce
-            *   `null` when nonces are not enforced; otherwise a nonce this verifier has already
-            *   authenticated, which Nimbus re-checks against the proof's `nonce` claim
-            */
-          private def verifyDpopProof(
-              req: Request[F],
-              accessToken: String,
-              cnfKeyThumbprint: JwkThumbprint,
-              proof: SignedJWT,
-              validatedNonce: Nonce
-          ): F[Either[AuthError, Unit]] =
-            // `delay`, not `blocking`: with the jti check moved out, this is
-            // pure CPU work (the proof carries its own key — no fetch).
-            Sync[F]
-              .delay {
-                nimbus.verify(
-                  req.method.name,
-                  requestUri(req, config.assumeTls),
-                  new DPoPIssuer(cnfKeyThumbprint.value: String),
-                  proof,
-                  new DPoPAccessToken(accessToken),
-                  new JWKThumbprintConfirmation(
-                    new Base64URL(cnfKeyThumbprint.value: String)
-                  ),
-                  validatedNonce
-                )
-              }
-              .attempt
-              .flatMap {
-                case Right(_)                => spendJti(cnfKeyThumbprint, proof)
-                case Left(e: ParseException) =>
-                  fail(
-                    AuthError.InvalidDpopProof.Malformed,
-                    Option(e.getMessage).getOrElse("parse error")
-                  )
-                // InvalidDPoPNonceException extends InvalidDPoPProofException.
-                case Left(e: InvalidDPoPProofException) =>
-                  fail(
-                    AuthError.InvalidDpopProof.Rejected,
-                    Option(e.getMessage).getOrElse("invalid DPoP proof")
-                  )
-                case Left(e: AccessTokenValidationException) =>
-                  fail(
-                    AuthError.InvalidDpopProof.Rejected,
-                    Option(e.getMessage)
-                      .getOrElse("access token binding failed")
-                  )
-                case Left(e: JOSEException) =>
-                  fail(
-                    AuthError.InvalidDpopProof.Rejected,
-                    Option(e.getMessage).getOrElse("JOSE error")
-                  )
-                case Left(other) => Sync[F].raiseError(other)
-              }
-
-          /**
-            * RFC 9449 §11.1 single use. Keyed by the proof key's thumbprint as well as the jti, so
-            * one client cannot spend another's jti. A store failure fails closed as `503`: a proof
-            * we cannot prove unused is not accepted.
-            */
-          private def spendJti(
-              cnfKeyThumbprint: JwkThumbprint,
-              proof: SignedJWT
-          ): F[Either[AuthError, Unit]] =
-            jtiOf(proof) match {
-              case None =>
-                fail(AuthError.InvalidDpopProof.Malformed, "proof carries no jti")
-              case Some(jti) =>
-                store
-                  .markUsed(jtiKey(cnfKeyThumbprint.value: String, jti), retention)
-                  .attempt
-                  .flatMap {
-                    case Right(true)  => ().asRight[AuthError].pure[F]
-                    case Right(false) =>
-                      fail(
-                        AuthError.InvalidDpopProof.Rejected,
-                        "DPoP proof jti already used: replay detected"
-                      )
-                    case Left(e) =>
-                      fail(
-                        AuthError.ValidationUnavailable,
-                        s"DPoP jti store unavailable: ${e.getMessage}"
-                      )
-                  }
-            }
-
-          private def jtiOf(proof: SignedJWT): Option[String] =
-            try Option(proof.getJWTClaimsSet.getJWTID).filter(_.nonEmpty)
-            catch { case _: ParseException => None }
-
-          /**
-            * Read the proof's `nonce` claim without trusting it — it is only a lookup key into
-            * [[DpopNonceValidator]], which authenticates it.
-            */
-          private def nonceClaimOf(proof: SignedJWT): Option[String] =
-            try
-              Option(proof.getJWTClaimsSet.getStringClaim(NonceClaim))
-                .filter(_.nonEmpty)
-            catch { case _: ParseException => None }
-
-          /**
-            * Issue a fresh nonce and answer with a `use_dpop_nonce` challenge. Reported via
-            * [[AuthEvents.challengeIssued]], not `authFailed` — a challenge is routine protocol
-            * flow, not a denial.
-            */
-          private def challenge(
-              validator: DpopNonceValidator[F],
-              detail: String
-          ): F[Either[AuthError, Unit]] =
-            validator.createNonce.attempt.flatMap {
-              case Right(nonce) =>
-                val err = AuthError.UseDpopNonce(nonce)
-                events.challengeIssued(err, detail).as(err.asLeft)
               case Left(e) =>
                 fail(
                   AuthError.ValidationUnavailable,
-                  s"DPoP nonce store unavailable: ${e.getMessage}"
+                  s"DPoP jti store unavailable: ${e.getMessage}"
                 )
             }
-
-          private def fail(
-              error: AuthError,
-              detail: String
-          ): F[Either[AuthError, Unit]] =
-            events.authFailed(error, detail).as(error.asLeft)
         }
+
+    private def authorityOf(req: Request[F]): Option[String] =
+      req.uri.authority
+        .map(_.renderString)
+        .orElse(req.headers.get[Host].map(h => h.host + h.port.fold("")(p => ":" + p)))
+
+    // Reported via `challengeIssued`, not `authFailed` — a challenge is routine
+    // protocol flow, not a denial.
+    private def challenge(
+        validator: DpopNonceValidator[F],
+        detail: String
+    ): F[Either[AuthError, Unit]] =
+      validator.createNonce.attempt.flatMap {
+        case Right(nonce) =>
+          val err = AuthError.UseDpopNonce(nonce)
+          events.challengeIssued(err, detail).as(err.asLeft)
+        case Left(e) => nonceStoreUnavailable(e)
       }
+
+    private def nonceStoreUnavailable(e: Throwable): F[Either[AuthError, Unit]] =
+      fail(AuthError.ValidationUnavailable, s"DPoP nonce store unavailable: ${e.getMessage}")
+
+    private def fail(error: AuthError, detail: String): F[Either[AuthError, Unit]] =
+      events.authFailed(error, detail).as(error.asLeft)
+
+  }
 
 }

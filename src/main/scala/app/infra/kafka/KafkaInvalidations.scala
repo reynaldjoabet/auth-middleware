@@ -10,7 +10,7 @@ import cats.syntax.all.*
 import fs2.kafka.{AutoOffsetReset, ConsumerSettings, Deserializer, KafkaConsumer}
 import fs2.Stream
 
-import auth.revocation.InvalidationStore
+import auth.revocation.{InvalidationCodec, InvalidationStore}
 import app.config.KafkaInvalidationSettings
 import org.apache.kafka.common.TopicPartition
 import org.slf4j.LoggerFactory
@@ -111,12 +111,15 @@ object KafkaInvalidations {
         now <- Async[F].realTimeInstant
         from = now.minusNanos((settings.maxTokenLifetime + ReplayMargin).toNanos)
         // The first offset at or after `from` in each partition; a partition
-        // with nothing that recent starts at its end.
+        // with nothing that recent starts at its end. The ends come first: a
+        // record published between the two lookups is then at or after its
+        // partition's end, and is read rather than skipped.
+        ends  <- consumer.endOffsets(partitions)
         found <- consumer.offsetsForTimes(partitions.map(_ -> from.toEpochMilli).toMap)
         _     <- partitions.toList.traverse_ { partition =>
                found.get(partition).flatten match {
                  case Some(offset) => consumer.seek(partition, offset.offset)
-                 case None         => consumer.seekToEnd(List(partition))
+                 case None         => consumer.seek(partition, ends(partition))
                }
              }
         start <- partitions.toList
@@ -161,7 +164,7 @@ object KafkaInvalidations {
           case Left(error)         =>
             Async[F].delay(
               log.error(
-                s"Skipping $topic-$partition@$offset: not a token invalidation (${error.getMessage})"
+                s"Skipping $topic-$partition@$offset: not a token invalidation ($error)"
               )
             )
         }

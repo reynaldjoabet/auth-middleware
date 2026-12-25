@@ -1,32 +1,13 @@
 package auth
 package dpop
 
-import java.nio.charset.StandardCharsets
-import java.security.SecureRandom
-import java.util.Base64
-
 import scala.concurrent.duration.*
 
 import cats.effect.Sync
 import cats.syntax.all.*
 import cats.Applicative
 
-import javax.crypto.{Cipher, KeyGenerator, SecretKey}
-import javax.crypto.spec.GCMParameterSpec
-
-/**
-  * Outcome of checking the `nonce` claim of a DPoP proof — mirrors Duende's
-  * `NonceValidationResult`. [[Missing]] and [[Invalid]] both end in a `use_dpop_nonce` challenge
-  * carrying a fresh `DPoP-Nonce`; they are separate so operators can tell a client that has not
-  * started the handshake from one presenting stale or forged values.
-  */
-enum NonceValidationResult derives CanEqual {
-
-  case Valid
-  case Missing // proof carries no nonce claim
-  case Invalid // unknown, expired, already used, or minted under a foreign key
-
-}
+import javax.crypto.SecretKey
 
 /**
   * Issues and validates resource-server-provided DPoP nonces (RFC 9449 §8-9) — the counterpart of
@@ -60,19 +41,6 @@ trait DpopNonceValidator[F[_]] {
 }
 
 object DpopNonceValidator {
-
-  private val StatelessCipher  = "AES/GCM/NoPadding"
-  private val StatelessTagBits = 128
-  private val StatelessIvBytes = 12
-
-  /**
-    * GCM additional authenticated data binding every nonce ciphertext to this purpose — the
-    * analogue of Duende's DataProtector purpose string (`"DPoPProofValidator-nonce"`). Even if the
-    * AES key is ever shared with another use, ciphertext minted elsewhere can never verify as a
-    * nonce.
-    */
-  private val StatelessPurpose =
-    "auth.dpop.nonce".getBytes(StandardCharsets.US_ASCII)
 
   /**
     * Adapt a [[DpopNonceStore]] (in-memory, Redis, …) into a validator with strictly single-use
@@ -146,100 +114,23 @@ object DpopNonceValidator {
       forwardSkew: FiniteDuration = 5.seconds
   ): F[DpopNonceValidator[F]] =
     Sync[F].delay {
-      val random       = new SecureRandom()
-      val acceptedKeys = key :: previousKeys
+      val nonces = new StatelessNonces(key, previousKeys, lifetime, forwardSkew)
 
       new DpopNonceValidator[F] {
         def createNonce: F[DpopNonce] =
-          Sync[F].realTime.flatMap { now =>
-            Sync[F].delay {
-              val iv = new Array[Byte](StatelessIvBytes)
-              random.nextBytes(iv)
-              val cipher = Cipher.getInstance(StatelessCipher)
-              cipher.init(
-                Cipher.ENCRYPT_MODE,
-                key,
-                new GCMParameterSpec(StatelessTagBits, iv)
-              )
-              cipher.updateAAD(StatelessPurpose)
-              val ciphertext = cipher.doFinal(
-                now.toSeconds.toString.getBytes(StandardCharsets.US_ASCII)
-              )
-              val out = new Array[Byte](iv.length + ciphertext.length)
-              System.arraycopy(iv, 0, out, 0, iv.length)
-              System.arraycopy(ciphertext, 0, out, iv.length, ciphertext.length)
-              // base64url of 12B IV + ~26B ciphertext ≈ 51 chars: within the
-              // DpopNonce refinement (base64url alphabet, ≤ 256 chars).
-              DpopNonce.assume(
-                Base64.getUrlEncoder.withoutPadding.encodeToString(out)
-              )
-            }
-          }
+          Sync[F].realTimeInstant.flatMap(now => Sync[F].delay(nonces.create(now)))
 
-        def validateNonce(
-            presented: Option[String]
-        ): F[NonceValidationResult] =
-          presented match {
-            case None        => NonceValidationResult.Missing.pure[F]
-            case Some(value) =>
-              Sync[F].realTime.flatMap { now =>
-                Sync[F].delay {
-                  if (value.isEmpty || value.length > 512)
-                    NonceValidationResult.Invalid
-                  else {
-                    // AEAD authentication makes a forged/foreign-key nonce fail
-                    // the tag check; anything unparsable is re-challenged.
-                    val decoded =
-                      try Some(Base64.getUrlDecoder.decode(value))
-                      catch { case _: IllegalArgumentException => None }
-                    decoded.filter(_.length > StatelessIvBytes) match {
-                      case None     => NonceValidationResult.Invalid
-                      case Some(in) =>
-                        acceptedKeys.iterator
-                          .map(decryptTimestamp(_, in))
-                          .collectFirst { case Some(t) => t } match {
-                          case None    => NonceValidationResult.Invalid
-                          case Some(t) =>
-                            val nowSeconds = now.toSeconds
-                            val fresh      =
-                              nowSeconds - t <= lifetime.toSeconds &&
-                                t - nowSeconds <= forwardSkew.toSeconds
-                            if (fresh) NonceValidationResult.Valid
-                            else NonceValidationResult.Invalid
-                        }
-                    }
-                  }
-                }
-              }
-          }
+        def validateNonce(presented: Option[String]): F[NonceValidationResult] =
+          Sync[F].realTimeInstant.flatMap(now => Sync[F].delay(nonces.check(presented, now)))
       }
     }
-
-  private def decryptTimestamp(key: SecretKey, in: Array[Byte]): Option[Long] =
-    try {
-      val cipher = Cipher.getInstance(StatelessCipher)
-      cipher.init(
-        Cipher.DECRYPT_MODE,
-        key,
-        new GCMParameterSpec(StatelessTagBits, in, 0, StatelessIvBytes)
-      )
-      cipher.updateAAD(StatelessPurpose)
-      val plaintext =
-        cipher.doFinal(in, StatelessIvBytes, in.length - StatelessIvBytes)
-      new String(plaintext, StandardCharsets.US_ASCII).toLongOption
-    } catch { case _: Exception => None }
 
   /**
     * A fresh 256-bit AES key for [[stateless]]. Single-node/test convenience: nonces die with the
     * process and no other node can validate them — in production load a shared key
     * ([[keyFromBytes]]) from your secret manager.
     */
-  def randomKey[F[_]: Sync]: F[SecretKey] =
-    Sync[F].delay {
-      val generator = KeyGenerator.getInstance("AES")
-      generator.init(256)
-      generator.generateKey()
-    }
+  def randomKey[F[_]: Sync]: F[SecretKey] = Sync[F].delay(StatelessNonces.randomKey())
 
   /**
     * Wrap key material from a secret manager (16, 24 or 32 bytes).

@@ -24,7 +24,7 @@ class InvalidationStoreSpec extends CatsEffectSuite {
         answer <- store.isRevoked("x").attempt
       } yield {
         assert(!ready)
-        assert(answer.left.exists(_.isInstanceOf[InvalidationStore.NotCurrent]), answer.toString)
+        assert(answer.left.exists(_.isInstanceOf[InvalidationCopy.NotCurrent]), answer.toString)
       }
     }
   }
@@ -89,14 +89,6 @@ class InvalidationStoreSpec extends CatsEffectSuite {
       assert(before)
       assert(!after)
     }
-  }
-
-  test("a token issued in the cut-off's second counts as revoked; the next second does not") {
-    val before = Instant.parse("2026-10-01T10:05:00.600Z")
-    assert(SubjectRevocations.covers(before, Some(Instant.parse("2026-10-01T10:04:59Z"))))
-    assert(SubjectRevocations.covers(before, Some(Instant.parse("2026-10-01T10:05:00Z"))))
-    assert(!SubjectRevocations.covers(before, Some(Instant.parse("2026-10-01T10:05:01Z"))))
-    assert(SubjectRevocations.covers(before, None), "no iat: its age cannot be shown")
   }
 
 }

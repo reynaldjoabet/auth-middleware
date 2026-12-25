@@ -36,7 +36,7 @@ trait TokenDenylist[F[_]] {
   * "Every token `subject` was issued before `t` is revoked" — one entry covers all of a user's
   * outstanding tokens, whether or not anyone knows their `jti`s. What a role change, a password
   * reset or "sign out everywhere" needs: the user signs in again and gets a token reflecting the
-  * change.
+  * change. [[SubjectCutoff]] has the rule.
   */
 trait SubjectRevocations[F[_]] {
 
@@ -44,21 +44,6 @@ trait SubjectRevocations[F[_]] {
     * The latest cut-off for `subject`, if any.
     */
   def revokedBefore(subject: String): F[Option[java.time.Instant]]
-
-}
-
-object SubjectRevocations {
-
-  /**
-    * Whether a token issued at `issuedAt` falls under the cut-off `before`.
-    *
-    * `iat` has whole-second precision, so a token issued in the same second as the cut-off cannot
-    * be placed before or after it; it counts as revoked. At worst a token minted just after the
-    * change is rejected once and the client fetches another. A token without `iat` is revoked too:
-    * its age cannot be shown.
-    */
-  def covers(before: java.time.Instant, issuedAt: Option[java.time.Instant]): Boolean =
-    issuedAt.forall(iat => !iat.isAfter(before.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)))
 
 }
 

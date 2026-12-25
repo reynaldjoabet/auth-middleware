@@ -8,24 +8,6 @@ import cats.syntax.all.*
 import io.github.iltotore.iron.*
 
 /**
-  * Stable, low-cardinality code for an authentication outcome, used as the audit decision. Bounded
-  * by construction — never includes claim values.
-  */
-private[auth] def outcomeCode(error: AuthError): String =
-  error match {
-    case AuthError.MissingToken                      => "missing_token"
-    case _: AuthError.InvalidRequest                 => "invalid_request"
-    case _: AuthError.InvalidToken                   => "invalid_token"
-    case _: AuthError.InvalidDpopProof               => "invalid_dpop_proof"
-    case _: AuthError.UseDpopNonce                   => "use_dpop_nonce"
-    case _: AuthError.InsufficientScope              => "insufficient_scope"
-    case _: AuthError.InsufficientUserAuthentication =>
-      "insufficient_user_authentication"
-    case AuthError.AccessDenied          => "access_denied"
-    case AuthError.ValidationUnavailable => "validation_unavailable"
-  }
-
-/**
   * An immutable audit record for one authentication decision. Carries only redaction-safe
   * identifiers (subject / client / token id), never token material or claim values.
   */

@@ -1,8 +1,8 @@
-package app.infra.kafka
+package auth
+package revocation
 
 import java.time.Instant
 
-import auth.revocation.TokenInvalidation
 import munit.FunSuite
 
 class InvalidationCodecSpec extends FunSuite {
@@ -45,6 +45,8 @@ class InvalidationCodecSpec extends FunSuite {
       """{"type":"token","jti":"ABC"}""",
       """{"type":"subject","sub":"u-42"}""",
       """{"type":"role","role":"Manager"}""",
+      """{"type":"token","jti":5,"expires_at":"2026-10-01T10:05:00Z"}""",
+      """{"type":"token","jti":"ABC","expires_at":"soon"}""",
       """{"jti":"ABC","expires_at":"2026-10-01T10:05:00Z"}""",
       "not json"
     ).foreach(json => assert(InvalidationCodec.decode(json).isLeft, json))

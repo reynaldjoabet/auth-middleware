@@ -9,9 +9,9 @@ import javax.crypto.SecretKey
 import auth.{HttpsUriNoFragment, IssuerUri, NonBlank}
 import auth.accesstoken.AccessTokenConfig
 import auth.dpop.DpopNonceValidator
-import auth.mtls.Mtls
+import auth.mtls.TrustedProxies
 import auth.revocation.{JwtIntrospectionResponse, PrivateKeyJwt, TokenIntrospection}
-import com.comcast.ip4s.{Cidr, Host, IpAddress, Port}
+import com.comcast.ip4s.{Host, Port}
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder
 import com.nimbusds.jose.jwk.JWK
 import com.nimbusds.jose.proc.SecurityContext
@@ -203,16 +203,16 @@ final case class AuthSettings(
     * without proxies fails the boot: trusting the header from every peer would let anyone who
     * reaches the service directly present a stolen token's certificate.
     */
-  val trustedProxies: List[Cidr[IpAddress]] =
-    Mtls.parseCidrs(mtlsTrustedProxies) match {
-      case Left(error)  => throw new IllegalArgumentException(s"auth.mtls-trusted-proxies: $error")
-      case Right(cidrs) =>
+  val trustedProxies: TrustedProxies =
+    TrustedProxies.parse(mtlsTrustedProxies) match {
+      case Left(error)    => throw new IllegalArgumentException(s"auth.mtls-trusted-proxies: $error")
+      case Right(proxies) =>
         require(
-          mtlsForwardedCertHeader.isEmpty || cidrs.nonEmpty,
+          mtlsForwardedCertHeader.isEmpty || proxies.nonEmpty,
           "auth.mtls-forwarded-cert-header is set but auth.mtls-trusted-proxies " +
             "(AUTH_MTLS_TRUSTED_PROXIES) is empty: name the proxies that set the header"
         )
-        cidrs
+        proxies
     }
 
   def introspectionConfig: Option[TokenIntrospection.IntrospectionConfig] =

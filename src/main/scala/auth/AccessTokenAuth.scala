@@ -49,7 +49,6 @@ import auth.mtls.{ClientCertificates, Mtls}
 object AccessTokenAuth {
 
   private type TokenScheme = CredentialExtraction.Scheme
-  private val TokenScheme = CredentialExtraction.Scheme
 
   /**
     * @param senderConstraint
@@ -77,94 +76,30 @@ object AccessTokenAuth {
 
     val pass: F[Either[AuthError, Unit]] = ().asRight[AuthError].pure[F]
 
-    // The token's `cnf` binding is the source of truth: the AS baked it in, and
-    // it admits exactly one presentation scheme. So dispatch on the binding
-    // first and check the scheme against it — each binding gets its one
-    // accepting scheme and its one rejecting one, side by side. This single
-    // exhaustive match is the whole scheme×binding matrix; keeping it in one
-    // place is deliberate, so the invariant (an mTLS-bound token rides Bearer, a
-    // DPoP-bound token rides DPoP) can't be smeared across separate checks where
-    // a gap could open.
+    // Which check a token needs is [[SenderConstraint.of]], shared with the ZIO
+    // service; this runs it.
     def senderConstraintCheck(
         req: Request[F],
         scheme: TokenScheme,
         token: String,
         ctx: AuthContext
     ): F[Either[AuthError, Unit]] =
-      (ctx.confirmation, scheme) match {
-        // DPoP-bound (cnf.jkt): legal only on the DPoP scheme. Verify the proof
-        // binds key, request and token; reject a Bearer downgrade.
-        case (Some(ConfirmationClaim.DPoP(jkt)), TokenScheme.Dpop) =>
+      SenderConstraint.of(ctx, scheme, senderConstraint) match {
+        case SenderConstraint.Accepted               => pass
+        case SenderConstraint.Refused(error, detail) => fail(error, detail)
+        case SenderConstraint.Proof(jkt)             =>
           dpopVerifier.fold(
             fail(
               AuthError.InvalidToken.WrongScheme,
               "DPoP scheme used but DPoP is not enabled"
             )
           )(_.verifyBinding(req, token, jkt))
-        case (Some(ConfirmationClaim.DPoP(_)), TokenScheme.Bearer) =>
-          fail(
-            AuthError.InvalidToken.DpopBindingRequired,
-            "DPoP-bound token presented as Bearer"
-          )
-
-        // mTLS-bound (cnf.x5t#S256): legal only on Bearer (RFC 8705). Verify the
-        // client certificate; reject presentation under the DPoP scheme (same
-        // client-facing error as the unbound case, distinct detail).
-        case (Some(ConfirmationClaim.MutualTls(x5tS256)), TokenScheme.Bearer) =>
-          verifyCertBinding(req, x5tS256)
-        case (Some(ConfirmationClaim.MutualTls(_)), TokenScheme.Dpop) =>
-          fail(
-            AuthError.InvalidToken.NotDpopBound,
-            "mTLS-bound token (cnf.x5t#S256) presented with the DPoP scheme"
-          )
-
-        // Unbound: plain bearer only; policyCheck decides whether that is
-        // acceptable. The DPoP scheme requires a cnf.jkt binding.
-        case (None, TokenScheme.Bearer) =>
-          pass
-        case (None, TokenScheme.Dpop) =>
-          fail(
-            AuthError.InvalidToken.NotDpopBound,
-            "DPoP scheme with a token that carries no cnf binding"
-          )
-      }
-
-    // RFC 8705 §3: a cnf.x5t#S256-bound token is only valid on a connection that
-    // presented the matching client certificate.
-    def verifyCertBinding(
-        req: Request[F],
-        expectedx5tS256: CertificateThumbprint
-    ): F[Either[AuthError, Unit]] =
-      clientCertificates match {
-        case None =>
-          fail(
-            AuthError.InvalidToken.CertificateBindingFailed,
-            "certificate-bound token but no client certificate source is configured"
-          )
-        case Some(certs) =>
-          certs.extract(req).flatMap {
-            case Some(cert) if Mtls.matches(cert, expectedx5tS256) => pass
-            case Some(_)                                           =>
-              fail(
-                AuthError.InvalidToken.CertificateBindingFailed,
-                "certificate thumbprint mismatch"
-              )
-            case None =>
-              fail(
-                AuthError.InvalidToken.CertificateBindingFailed,
-                "no client certificate presented"
-              )
+        case SenderConstraint.Certificate(x5tS256) =>
+          clientCertificates match {
+            case None        => fail(Mtls.NoSource._1, Mtls.NoSource._2)
+            case Some(certs) =>
+              certs.extract(req).flatMap(Mtls.verify(_, x5tS256).fold(fail(_, _), _ => pass))
           }
-      }
-
-    def policyCheck(ctx: AuthContext): F[Either[AuthError, Unit]] =
-      senderConstraint match {
-        case SenderConstraintPolicy.Required if !ctx.isSenderConstrained =>
-          fail(
-            AuthError.InvalidToken.SenderConstraintRequired,
-            "bearer token without cnf binding"
-          )
-        case _ => pass
       }
 
     // Named for the http4s `AuthMiddleware` contract, and accurate in the
@@ -188,7 +123,6 @@ object AccessTokenAuth {
             (for {
               ctx <- EitherT(validator.validate(token))
               _   <- EitherT(senderConstraintCheck(req, scheme, token, ctx))
-              _   <- EitherT(policyCheck(ctx))
             } yield ctx).value
         }
       }

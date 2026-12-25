@@ -1,0 +1,104 @@
+package auth
+package revocation
+
+import java.nio.charset.StandardCharsets
+import java.text.ParseException
+import java.util.Base64
+
+import com.nimbusds.jose.util.JSONObjectUtils
+
+/**
+  * What the authorization server said about a token (RFC 7662).
+  */
+enum IntrospectionResult derives CanEqual {
+
+  case Active
+  case Inactive
+
+  /**
+    * No answer that can be trusted; the request fails closed.
+    */
+  case Unavailable
+
+}
+
+/**
+  * How this service proves who it is at the introspection endpoint. RFC 7662 requires it, or anyone
+  * could use the endpoint to test tokens.
+  */
+enum IntrospectionClient {
+
+  case Secret(clientId: String, secret: String)
+  case SignedAssertion(clientId: String, privateKeyJwt: PrivateKeyJwt)
+
+  def clientId: String
+
+  // Never prints the secret.
+  override def toString: String = s"IntrospectionClient($clientId)"
+
+}
+
+/**
+  * The introspection request and the reading of its answer, without any HTTP library; both services
+  * send exactly this.
+  *
+  * @param signedAnswers
+  *   ask for a signed answer (RFC 9701) and trust no other
+  */
+final class IntrospectionExchange(
+    client: IntrospectionClient,
+    signedAnswers: Option[JwtIntrospectionResponse]
+) {
+
+  /**
+    * The form fields to POST. New for each request: a client assertion is used once.
+    */
+  def form(token: String): List[(String, String)] = {
+    // The hint (RFC 7662 §2.1) spares the server a search through its token types.
+    val question = List("token" -> token, "token_type_hint" -> "access_token")
+    client match {
+      case IntrospectionClient.Secret(_, _)                => question
+      case IntrospectionClient.SignedAssertion(id, signer) => question ++ signer.formFields(id)
+    }
+  }
+
+  val headers: List[(String, String)] = {
+    val authorization = client match {
+      case IntrospectionClient.Secret(id, secret) =>
+        val credentials = s"$id:$secret".getBytes(StandardCharsets.UTF_8)
+        List("Authorization" -> s"Basic ${Base64.getEncoder.encodeToString(credentials)}")
+      case IntrospectionClient.SignedAssertion(_, _) => Nil
+    }
+    val accept =
+      if (signedAnswers.isDefined) JwtIntrospectionResponse.MediaType else "application/json"
+    ("Accept" -> accept) :: authorization
+  }
+
+  /**
+    * May fetch the server's signing keys, so run it where blocking is allowed.
+    */
+  def answer(status: Int, body: String): IntrospectionResult =
+    if (status < 200 || status > 299) IntrospectionResult.Unavailable
+    else {
+      val active = signedAnswers match {
+        // Plain JSON from a server that ignored `Accept` isn't trusted.
+        case Some(expected) => expected.verify(body, client.clientId)
+        case None           => plain(body)
+      }
+      active match {
+        case Some(true)  => IntrospectionResult.Active
+        case Some(false) => IntrospectionResult.Inactive
+        case None        => IntrospectionResult.Unavailable
+      }
+    }
+
+  // An answer without a boolean `active` doesn't say the token is active.
+  private def plain(body: String): Option[Boolean] =
+    try
+      Some(JSONObjectUtils.parse(body).get("active") match {
+        case active: java.lang.Boolean => active.booleanValue
+        case _                         => false
+      })
+    catch { case _: ParseException => None }
+
+}

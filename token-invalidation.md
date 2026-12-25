@@ -518,7 +518,7 @@ Topic retention must be at least the longest access-token lifetime. Compaction o
 | Local store (`jti` and subject cut-offs, readiness, staleness) | `auth.revocation.InvalidationStore` |
 | Kafka consumer | `app.infra.kafka.KafkaInvalidations` |
 | Publisher for the STS side | `app.infra.kafka.InvalidationPublisher` |
-| Wire format | `app.infra.kafka.InvalidationCodec` |
+| Wire format | `auth.revocation.InvalidationCodec` (in `core`) |
 
 Turn it on with `REVOCATION_KAFKA_ENABLED=true` and `KAFKA_BOOTSTRAP_SERVERS`, under `app.revocation.kafka` in `application.conf`. Revocation checks then read the local store instead of the shared Redis or Postgres denylist. Each check is a map lookup, and the per-node revocation cache is switched off because it would only delay revocations.
 

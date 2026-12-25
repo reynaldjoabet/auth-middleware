@@ -59,7 +59,7 @@ class MtlsSpec extends CatsEffectSuite {
       .apply(routes)
       .orNotFound
 
-  private val trustedProxies = Mtls.parseCidrs("10.0.0.0/8, fd00::/8").fold(fail(_), identity)
+  private val trustedProxies = TrustedProxies.parse("10.0.0.0/8, fd00::/8").fold(fail(_), identity)
 
   // The TCP peer the request arrived from: by default the proxy.
   private def from(peer: String): Request.Connection =
@@ -229,19 +229,10 @@ class MtlsSpec extends CatsEffectSuite {
       .map(_.foreach((peer, s) => assertEquals(s, Status.Unauthorized, s"peer $peer")))
   }
 
-  test("trusted proxies: CIDR blocks and bare addresses parse; garbage is named") {
-    assertEquals(Mtls.parseCidrs("").map(_.size), Right(0))
-    assertEquals(Mtls.parseCidrs("10.0.0.0/8,192.168.1.10  fd00::/8").map(_.size), Right(3))
-    assert(Mtls.isTrusted(ipv4"192.168.1.10", Mtls.parseCidrs("192.168.1.10").toOption.get))
-    assert(!Mtls.isTrusted(ipv4"192.168.1.11", Mtls.parseCidrs("192.168.1.10").toOption.get))
-    assertEquals(
-      Mtls.parseCidrs("10.0.0.0/8, nope"),
-      Left("'nope' is not a CIDR block or IP address")
-    )
-  }
-
   test("a forwarded-certificate source with no trusted proxies is refused") {
-    intercept[IllegalArgumentException](ClientCertificates.fromForwardedHeader[IO](Nil))
+    intercept[IllegalArgumentException](
+      ClientCertificates.fromForwardedHeader[IO](TrustedProxies.none)
+    )
   }
 
 }

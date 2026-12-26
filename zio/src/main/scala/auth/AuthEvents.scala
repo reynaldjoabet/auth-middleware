@@ -1,51 +1,67 @@
 package auth
 
-import scribe.Level
 import zio.*
 
 /**
   * Authentication outcomes to logs and to the counters of [[AuthTelemetry]] — the ZIO counterpart
-  * of the http4s service's `AuthEvents.slf4j`, logging to scribe: successes at DEBUG (guarded, so a
-  * disabled level costs one check), rejections at INFO and availability errors at ERROR, each
-  * capped at `maxLinesPerSecond` by the shared [[auth.LogRateLimiter]].
+  * of the http4s service's `AuthEvents.slf4j`: successes at DEBUG, rejections at INFO and
+  * availability errors at ERROR, the last two each capped at `maxLinesPerSecond` by the shared
+  * [[auth.LogRateLimiter]]. The details are annotations, next to those the caller has set.
   */
 final class AuthEvents(
     telemetry: AuthTelemetry = AuthTelemetry.noop,
     maxLinesPerSecond: Int = 100
 ) {
 
-  private val log      = scribe.Logger("auth")
   private val rejected = new LogRateLimiter(maxLinesPerSecond)
   private val errors   = new LogRateLimiter(maxLinesPerSecond)
 
   def succeeded(ctx: AuthContext): UIO[Unit] =
     telemetry.decided("success") *>
-      ZIO.succeed(if (log.includes(Level.Debug)) log.debug(s"authentication succeeded: $ctx"))
+      whenDebug(ZIO.logDebug("Authentication succeeded") @@ LogContext.kv("context" -> ctx))
 
-  def failed(error: AuthError, detail: String): UIO[Unit] =
-    telemetry.decided(outcomeCode(error)) *> ZIO.succeed(error match {
+  def failed(error: AuthError, detail: String): UIO[Unit] = {
+    val outcome = outcomeCode(error)
+    telemetry.decided(outcome) *> (error match {
       case AuthError.ValidationUnavailable =>
-        if (log.includes(Level.Error))
-          errors.tryAcquire().foreach { dropped =>
-            log.error(s"token validation unavailable: $detail${droppedNote(dropped)}")
-          }
+        limited(errors)(suppressed =>
+          ZIO.logError("Token validation unavailable") @@
+            LogContext.kv(("outcome" -> outcome) :: ("detail" -> detail) :: suppressed*)
+        )
       case other =>
-        if (log.includes(Level.Info))
-          rejected.tryAcquire().foreach { dropped =>
-            log.info(s"authentication rejected ($other): $detail${droppedNote(dropped)}")
-          }
+        limited(rejected)(suppressed =>
+          ZIO.logInfo("Authentication rejected") @@
+            LogContext.kv(
+              ("outcome" -> outcome) :: ("error" -> other) :: ("detail" -> detail) :: suppressed*
+            )
+        )
     })
+  }
 
   /**
     * A challenge such as `use_dpop_nonce`: routine, so at DEBUG, and only its stable code, because
     * the error itself carries the nonce.
     */
-  def challenged(error: AuthError, detail: String): UIO[Unit] =
-    telemetry.challenged(outcomeCode(error)) *> ZIO.succeed(
-      if (log.includes(Level.Debug)) log.debug(s"challenge issued (${outcomeCode(error)}): $detail")
+  def challenged(error: AuthError, detail: String): UIO[Unit] = {
+    val outcome = outcomeCode(error)
+    telemetry.challenged(outcome) *> whenDebug(
+      ZIO.logDebug("Challenge issued") @@ LogContext.kv("outcome" -> outcome, "detail" -> detail)
     )
+  }
 
-  private def droppedNote(dropped: Long): String =
-    if (dropped == 0L) "" else s" [$dropped similar lines suppressed in the previous second]"
+  // On the path of every request, and annotations are rendered even for a line
+  // that is not written, so a disabled level costs one check instead.
+  private def whenDebug(line: => UIO[Unit]): UIO[Unit] =
+    ZIO.suspendSucceed(if (Logging.debugEnabled) line else ZIO.unit)
+
+  // `log` gets how many similar lines the previous second dropped, if any.
+  private def limited(
+      limiter: LogRateLimiter
+  )(log: List[(String, Any)] => UIO[Unit]): UIO[Unit] =
+    ZIO.succeed(limiter.tryAcquire()).flatMap {
+      case Some(0L)      => log(Nil)
+      case Some(dropped) => log(List("suppressed" -> dropped))
+      case None          => ZIO.unit
+    }
 
 }

@@ -3,17 +3,17 @@ package auth
 import scribe.{Level, LogRecord}
 import scribe.format.*
 import scribe.handler.{AsynchronousLogHandle, Overflow}
+import scribe.message.LoggableMessage
 import scribe.output.{EmptyOutput, LogOutput, TextOutput}
-import scribe.throwable.TraceLoggableMessage
 import scribe.writer.ConsoleWriter
 import zio.{Cause, FiberId, FiberRefs, LogLevel, LogSpan, Runtime, Trace, ZLayer, ZLogger}
 
 /**
   * Logging for the ZIO service, on scribe directly.
   *
-  * Three sources end up in one console handler:
-  *   - `ZIO.log*` calls, through [[zioLogger]], which replaces ZIO's default loggers
-  *   - scribe calls (e.g. [[AuthEvents]])
+  * Two sources end up in one console handler:
+  *   - `ZIO.log*` calls, through [[zioLogger]], which replaces ZIO's default loggers. Our own code
+  *     logs only this way.
   *   - Netty and the Redis client, which log through SLF4J; `scribe-slf4j2` is the SLF4J provider
   *
   * Configured in code rather than a logging file: [[configure]] installs the root handler with the
@@ -67,6 +67,12 @@ object Logging {
   }
 
   /**
+    * Whether DEBUG lines are written, for code on the path of every request that would otherwise
+    * build a line for nothing. The level is set for all loggers at once, by [[configure]].
+    */
+  def debugEnabled: Boolean = scribe.Logger.root.includes(Level.Debug)
+
+  /**
     * Replaces ZIO's default loggers with [[zioLogger]]; the app's `bootstrap`.
     */
   val layer: ZLayer[Any, Nothing, Unit] =
@@ -75,7 +81,9 @@ object Logging {
   /**
     * ZIO's log calls as scribe records. The logger is named after the class that called `ZIO.log`
     * (from its `Trace`), so levels can be set per class as for any other scribe logger. Annotations
-    * and span durations go to the record's data, which [[mdcBlock]] prints.
+    * and span durations go to the record's data, which [[mdcBlock]] prints. The whole cause follows
+    * the message: failures of any type (an `enum` too, not only a `Throwable`), defects and
+    * interruptions, with their traces.
     */
   val zioLogger: ZLogger[String, Unit] = new ZLogger[String, Unit] {
 
@@ -106,15 +114,16 @@ object Logging {
             level = level,
             data = data
           )
-          .withMessages(
-            cause.failures.collect { case t: Throwable => t }.map(TraceLoggableMessage(_)) ++
-              cause.defects.map(TraceLoggableMessage(_))*
-          )
+          .withMessages(causeMessage(cause)*)
         logger.log(record)
       }
     }
 
   }
+
+  private def causeMessage(cause: Cause[Any]): List[LoggableMessage] =
+    if (cause.isEmpty) Nil
+    else List(LoggableMessage[String](new TextOutput(_))(cause.prettyPrint.stripTrailing))
 
   private def levelOf(level: LogLevel): Level =
     if (level >= LogLevel.Fatal) Level.Fatal

@@ -28,11 +28,15 @@ trait DpopVerifier[F[_]] {
 
   /**
     * The DPoP nonce validator when RFC 9449 §8-9 server-provided nonces are enforced.
-    * [[AccessTokenAuth]] uses it to rotate the nonce: every response to a DPoP-scheme request
-    * carries a fresh `DPoP-Nonce` header (§8.2), so a well-behaved client never needs a challenge
-    * round trip after the first.
     */
   def dpopNonceValidator: Option[DpopNonceValidator[F]]
+
+  /**
+    * The `DPoP-Nonce` to send with the answer to `req` (RFC 9449 §8.2), so that an active client
+    * needs no challenge round trip after the first. `None` when nonces are not enforced, or when
+    * the client should keep the one it has: see [[DpopNonceValidator.nextNonce]].
+    */
+  def nextNonce(req: Request[F]): F[Option[DpopNonce]]
 
   /**
     * Verify that the DPoP proof is bound correctly to this request and the access token.
@@ -114,32 +118,38 @@ object DpopVerifier {
 
     val algorithms: Set[JWSAlgorithm] = proofs.algorithms
 
+    def nextNonce(req: Request[F]): F[Option[DpopNonce]] =
+      dpopNonceValidator.flatTraverse(validator =>
+        parse(req).flatMap(proof => validator.nextNonce(proof.toOption.flatMap(_.nonce)))
+      )
+
+    private def parse(req: Request[F]): F[Either[(AuthError, String), DpopProof]] =
+      Sync[F].delay(proofs.parse(req.headers.get(DpopHeader).fold(Nil)(_.toList.map(_.value))))
+
     def verifyBinding(
         req: Request[F],
         accessToken: String,
         cnfKeyThumbprint: JwkThumbprint
     ): F[Either[AuthError, Unit]] =
-      Sync[F]
-        .delay(proofs.parse(req.headers.get(DpopHeader).fold(Nil)(_.toList.map(_.value))))
-        .flatMap {
-          case Left((error, detail)) => fail(error, detail)
-          case Right(proof)          =>
-            dpopNonceValidator match {
-              case None            => verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, None)
-              case Some(validator) =>
-                // A nonce store we cannot reach proves nothing: fail closed
-                // with 503, as for every other auth dependency.
-                validator.validateNonce(proof.nonce).attempt.flatMap {
-                  case Left(e)       => nonceStoreUnavailable(e)
-                  case Right(result) =>
-                    proofs.nonceOutcome(proof.nonce, result) match {
-                      case Left(detail) => challenge(validator, detail)
-                      case Right(nonce) =>
-                        verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, Some(nonce))
-                    }
-                }
-            }
-        }
+      parse(req).flatMap {
+        case Left((error, detail)) => fail(error, detail)
+        case Right(proof)          =>
+          dpopNonceValidator match {
+            case None            => verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, None)
+            case Some(validator) =>
+              // A nonce store we cannot reach proves nothing: fail closed
+              // with 503, as for every other auth dependency.
+              validator.validateNonce(proof.nonce).attempt.flatMap {
+                case Left(e)       => nonceStoreUnavailable(e)
+                case Right(result) =>
+                  proofs.nonceOutcome(proof.nonce, result) match {
+                    case Left(detail) => challenge(validator, detail)
+                    case Right(nonce) =>
+                      verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, Some(nonce))
+                  }
+              }
+          }
+      }
 
     // `delay`, not `blocking`: the proof carries its own key, so this is CPU work
     // only. The jti is spent after it (RFC 9449 §11.1); a proof we cannot prove

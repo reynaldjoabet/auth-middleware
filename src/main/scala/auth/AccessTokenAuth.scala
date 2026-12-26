@@ -34,8 +34,8 @@ import auth.mtls.{ClientCertificates, Mtls}
   *   - failed validation or binding → `401 invalid_token`
   *   - missing/invalid/replayed DPoP proof → `401 invalid_dpop_proof`
   *   - nonce enforcement on (RFC 9449 §8): a proof without a fresh server-provided nonce →
-  *     `401 use_dpop_nonce` + `DPoP-Nonce`; every response to a DPoP request carries a fresh
-  *     `DPoP-Nonce` for rotation
+  *     `401 use_dpop_nonce` + `DPoP-Nonce`; other responses to a DPoP request carry a new
+  *     `DPoP-Nonce` when the client needs one
   *   - valid token but missing scopes → `403 insufficient_scope`
   *   - valid token but insufficient `acr` / stale `auth_time` →
   *     `401 insufficient_user_authentication`
@@ -132,15 +132,17 @@ object AccessTokenAuth {
 
     val base = AuthMiddleware(authenticate, onFailure)
 
-    // RFC 9449 §8.2 nonce rotation: when nonces are enforced, every response
-    // to a DPoP-scheme request carries a fresh `DPoP-Nonce` (unless one is
-    // already set, e.g. by the use_dpop_nonce challenge). Rotating on success
-    // keeps steady state at one round trip per call; rotating on failure hands
-    // the client the nonce it needs to recover immediately — a proof rejected
-    // after its nonce was consumed would otherwise cost two more round trips.
-    dpopVerifier.flatMap(_.dpopNonceValidator) match {
-      case None            => base
-      case Some(validator) =>
+    // RFC 9449 §8.2 nonce rotation: when nonces are enforced, a response to a
+    // DPoP-scheme request carries a new `DPoP-Nonce` if the client needs one
+    // (unless it is already set, e.g. by the use_dpop_nonce challenge): always
+    // for single-use nonces, from half their lifetime for stateless ones.
+    // Rotating on success keeps steady state at one round trip per call;
+    // rotating on failure hands the client the nonce it needs to recover
+    // immediately — a proof rejected after its nonce was consumed would
+    // otherwise cost two more round trips.
+    dpopVerifier.filter(_.dpopNonceValidator.isDefined) match {
+      case None           => base
+      case Some(verifier) =>
         routes =>
           Kleisli { (req: Request[F]) =>
             base(routes)(req).semiflatMap { resp =>
@@ -153,9 +155,10 @@ object AccessTokenAuth {
                 // The request itself already succeeded or failed on its own
                 // merits; failing to mint its rotation nonce must not change
                 // that. The client simply gets a challenge on its next call.
-                validator.createNonce.attempt.map {
-                  case Right(n) => resp.putHeaders(Header.Raw(DpopNonceHeader, n.value: String))
-                  case Left(_)  => resp
+                verifier.nextNonce(req).attempt.map {
+                  case Right(Some(n)) =>
+                    resp.putHeaders(Header.Raw(DpopNonceHeader, n.value: String))
+                  case Right(None) | Left(_) => resp
                 }
             }
           }

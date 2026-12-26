@@ -1,7 +1,7 @@
 package auth
 package dpop
 
-import zio.{IO, UIO, ZIO}
+import zio.{IO, Task, UIO, ZIO}
 import zio.http.Request
 
 /**
@@ -34,7 +34,7 @@ final class DpopVerifier(
       boundTo: JwkThumbprint
   ): IO[AuthError, Unit] =
     for {
-      proof <- decided(proofs.parse(request.headers.rawHeaders("DPoP").toList))
+      proof <- decided(parse(request))
       nonce <- ZIO.foreach(nonces)(acceptedNonce(_, proof))
       key   <- decided(
                proofs.verify(
@@ -56,6 +56,23 @@ final class DpopVerifier(
              "DPoP proof jti already used: replay detected"
            ).unless(first)
     } yield ()
+
+  /**
+    * The `DPoP-Nonce` to send with the answer to `request` (RFC 9449 §8.2). `None` when nonces are
+    * not enforced, or when the client should keep the one it has: see
+    * [[DpopNonceValidator.nextNonce]].
+    */
+  def nextNonce(request: Request): Task[Option[DpopNonce]] =
+    ZIO
+      .foreach(nonces)(validator =>
+        ZIO
+          .attempt(parse(request).toOption.flatMap(_.nonce))
+          .flatMap(validator.nextNonce)
+      )
+      .map(_.flatten)
+
+  private def parse(request: Request): Either[(AuthError, String), DpopProof] =
+    proofs.parse(request.headers.rawHeaders("DPoP").toList)
 
   private def acceptedNonce(
       validator: DpopNonceValidator,

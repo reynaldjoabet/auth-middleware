@@ -38,6 +38,12 @@ trait DpopNonceValidator[F[_]] {
     */
   def validateNonce(presented: Option[String]): F[NonceValidationResult]
 
+  /**
+    * The nonce to send with the answer to a request that presented `presented`, or `None` when the
+    * client should keep using that one. Consumes nothing.
+    */
+  def nextNonce(presented: Option[String]): F[Option[DpopNonce]]
+
 }
 
 object DpopNonceValidator {
@@ -62,6 +68,9 @@ object DpopNonceValidator {
               case false => NonceValidationResult.Invalid
             }
         }
+
+      // The presented nonce is used up, so the client always needs another.
+      def nextNonce(presented: Option[String]): F[Option[DpopNonce]] = store.mint.map(Some(_))
     }
 
   /**
@@ -86,8 +95,10 @@ object DpopNonceValidator {
     * is the cross-node replay window: an attacker who captured a proof and plays it against a
     * *different* node has at most `lifetime` to do so. Duende accepts exactly this trade (nonce
     * validity = proof lifetime + skew); keep `lifetime` as tight as your clients' round trips
-    * allow. [[AccessTokenAuth]] rotates `DPoP-Nonce` on every response, so an active client always
-    * holds a fresh value and only pays a `use_dpop_nonce` round trip after idling past `lifetime`.
+    * allow. [[AccessTokenAuth]] sends a new `DPoP-Nonce` once the presented one has reached half
+    * its lifetime ([[StatelessNonces.next]]). A client that calls at least once in every half
+    * lifetime therefore always holds an acceptable one; one that idles longer may pay a
+    * `use_dpop_nonce` round trip.
     *
     * Key rotation is first-class, mirroring ASP.NET DataProtection's key ring (which Duende gets
     * for free): mint with `key`, accept with `key` or any of `previousKeys`. Roll a key by moving
@@ -122,6 +133,9 @@ object DpopNonceValidator {
 
         def validateNonce(presented: Option[String]): F[NonceValidationResult] =
           Sync[F].realTimeInstant.flatMap(now => Sync[F].delay(nonces.check(presented, now)))
+
+        def nextNonce(presented: Option[String]): F[Option[DpopNonce]] =
+          Sync[F].realTimeInstant.flatMap(now => Sync[F].delay(nonces.next(presented, now)))
       }
     }
 

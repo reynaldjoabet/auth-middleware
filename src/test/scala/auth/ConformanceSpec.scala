@@ -32,6 +32,8 @@ class ConformanceSpec extends FunSuite {
       def createNonce: IO[DpopNonce]                                          = IO.realTimeInstant.map(Conformance.nonces.create)
       def validateNonce(presented: Option[String]): IO[NonceValidationResult] =
         IO.realTimeInstant.map(Conformance.nonces.check(presented, _))
+      def nextNonce(presented: Option[String]): IO[Option[DpopNonce]] =
+        IO.realTimeInstant.map(Conformance.nonces.next(presented, _))
     }
     val unavailable: DpopJtiStore[IO] = (_, _) => IO.raiseError(new TimeoutException("stalled"))
     DpopVerifier

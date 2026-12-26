@@ -2284,7 +2284,7 @@ For each request with `Authorization: DPoP <token>` and a `DPoP: <proof>` header
    - `ath` matches the token;
    - the `nonce` claim equals the nonce accepted in step 3.
 5. **jti check.** Only a proof that passed step 4 spends its `jti`. The key is `SHA-256(cnf.jkt + " " + jti)`, kept for 90 s (max age plus skew). A forged proof is rejected before it can use up a real client's `jti`.
-6. **Nonce rotation.** Every response to a DPoP request carries a fresh `DPoP-Nonce`, including errors. The client uses it for its next proof and never needs a challenge round trip after the first.
+6. **Nonce rotation.** A response to a DPoP request, including an error, carries a new `DPoP-Nonce` when the client needs one: on every response in `redis` mode, and once the presented nonce has reached half its lifetime in `stateless` mode. The client uses it from its next proof on, and keeps its current nonce when the response has none (RFC 9449 §8.2). An active client never needs a challenge round trip after the first.
 
 If a store the check depends on fails or times out (`redis.command-timeout`), the request gets `503`, never `500` and never an accept.
 
@@ -2298,12 +2298,14 @@ client                         any node                                Redis
   |                              | 4. verify proof (CPU)                  |
   |                              | 5. SET dpop:jti:<hash> NX EX 120 ----->|  1 round trip
   |                              |<----------- OK (or nil = replay) ------|
-  |                              | 6. new nonce = AES-GCM(now)            |
-  |<-- 200, DPoP-Nonce: N2 ------|                                        |
+  |                              | 6. N >= 2.5 min old, or not accepted:  |
+  |                              |    new nonce N2 = AES-GCM(now)         |
+  |<-- 200 (DPoP-Nonce: N2) -----|                                        |
 ```
 
 - **The nonce is the issue time, sealed with AES-GCM** under a key every node shares (`DPOP_NONCE_KEY`), in the form `base64url(IV ‖ ciphertext ‖ tag)`, about 51 characters. Any node can check any node's nonce with no store: the tag proves the server made it, and the decrypted time proves it is recent (within `nonce.lifetime`, 5 minutes, with 5 s tolerance for future times between node clocks).
 - **The nonce is not consumed.** A client may reuse it for its whole lifetime, including on concurrent requests.
+- **It is replaced from half its lifetime** (2.5 minutes), before it can expire on an active client. A client that then stays idle until its nonce expires, which takes between 2.5 and 5 minutes, gets one challenge.
 - **Replay is stopped by the jti set, which lives in Redis** (`RedisDpopJtiStore`, an atomic `SET NX`). A proof replayed to *any* node finds its `jti` already spent and gets `401 invalid_dpop_proof`.
 - **Key rotation:** put the new key in `key` and the old one in `previous-keys`. Old nonces keep validating until they expire (5 min), then you drop the old key.
 

@@ -20,13 +20,20 @@ trait DpopNonceValidator {
     */
   def validateNonce(presented: Option[String]): Task[NonceValidationResult]
 
+  /**
+    * The nonce to send with the answer to a request that presented `presented`, or `None` when the
+    * client should keep using that one. Consumes nothing.
+    */
+  def nextNonce(presented: Option[String]): Task[Option[DpopNonce]]
+
 }
 
 object DpopNonceValidator {
 
   /**
     * Encrypted timestamps ([[StatelessNonces]]): no store, usable until they expire. Any node with
-    * the key accepts them.
+    * the key accepts them. A client gets a new one from half the lifetime of the one it has
+    * ([[StatelessNonces.next]]).
     */
   def stateless(nonces: StatelessNonces): DpopNonceValidator =
     new DpopNonceValidator {
@@ -34,6 +41,8 @@ object DpopNonceValidator {
         Clock.instant.flatMap(now => ZIO.attempt(nonces.create(now)))
       def validateNonce(presented: Option[String]): Task[NonceValidationResult] =
         Clock.instant.flatMap(now => ZIO.attempt(nonces.check(presented, now)))
+      def nextNonce(presented: Option[String]): Task[Option[DpopNonce]] =
+        Clock.instant.flatMap(now => ZIO.attempt(nonces.next(presented, now)))
     }
 
   /**
@@ -52,6 +61,8 @@ object DpopNonceValidator {
                 if (first) NonceValidationResult.Valid else NonceValidationResult.Invalid
               )
         }
+      // The presented nonce is used up, so the client always needs another.
+      def nextNonce(presented: Option[String]): Task[Option[DpopNonce]] = store.mint.asSome
     }
 
 }

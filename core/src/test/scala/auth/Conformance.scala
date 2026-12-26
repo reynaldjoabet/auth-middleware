@@ -56,7 +56,8 @@ object Conformance {
       certificate: Option[String] = None,
       peer: String = TrustedPeer,
       spentProofs: SpentProofs = SpentProofs.InMemory,
-      sent: Int = 1
+      sent: Int = 1,
+      keepsNonce: Boolean = false
   )
 
   /**
@@ -138,10 +139,10 @@ object Conformance {
         )
     }
 
-  // RFC 9449 §8.2: with nonces on, every answer to a DPoP request carries a new
-  // one, whatever the answer is.
+  // RFC 9449 §8.2: with nonces on, an answer to a DPoP request carries a new one,
+  // whatever the answer is, unless the client should keep the one it presented.
   private def nonceIssued(c: Case): Boolean =
-    c.setup.nonces && c.authorization.exists(_.toLowerCase.startsWith("dpop "))
+    c.setup.nonces && !c.keepsNonce && c.authorization.exists(_.toLowerCase.startsWith("dpop "))
 
   lazy val cases: List[Case] = bearerCases ++ proofCases ++ nonceCases ++ certificateCases
 
@@ -314,7 +315,11 @@ object Conformance {
     val challenge = Left(AuthError.UseDpopNonce(DpopNonce("any")))
     val sameProof = proof(nonce = made())
     List(
-      withNonce("nonce: valid", Right(subject))(made()),
+      withNonce("nonce: new, so the client keeps it", Right(subject))(made())
+        .copy(keepsNonce = true),
+      withNonce("nonce: past half its lifetime, so it is replaced", Right(subject))(
+        made(at = Instant.now().minusSeconds(200))
+      ),
       withNonce("nonce: none in the proof", challenge)(None),
       withNonce("nonce: expired", challenge)(made(at = Instant.now().minusSeconds(3600))),
       withNonce("nonce: not one of ours", challenge)(Some("forged")),
@@ -322,7 +327,7 @@ object Conformance {
         made(by = new StatelessNonces(StatelessNonces.randomKey()))
       ),
       withNonce("nonce: the same proof twice", Left(AuthError.InvalidDpopProof.Rejected))(None)
-        .copy(proofs = () => List(sameProof), sent = 2),
+        .copy(proofs = () => List(sameProof), sent = 2, keepsNonce = true),
       Case(
         "nonce: a bearer answer carries none",
         List(s"Bearer ${TestTokens.sign(TestTokens.claims())}"),

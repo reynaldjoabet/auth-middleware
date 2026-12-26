@@ -1,6 +1,6 @@
 package auth
 
-import auth.dpop.{DpopNonceValidator, DpopVerifier}
+import auth.dpop.DpopVerifier
 import auth.mtls.{ClientCertificates, Mtls}
 import zio.*
 import zio.http.*
@@ -34,7 +34,9 @@ final class AccessTokenAuth(
 
   def middleware(routes: Routes[AuthContext, Response]): Routes[Any, Response] = {
     val secured = routes @@ aspect
-    dpop.flatMap(_.nonces).fold(secured)(nonces => secured.transform(rotateNonce(nonces)))
+    dpop
+      .filter(_.nonces.isDefined)
+      .fold(secured)(verifier => secured.transform(rotateNonce(verifier)))
   }
 
   private val aspect: HandlerAspect[Any, AuthContext] =
@@ -73,25 +75,30 @@ final class AccessTokenAuth(
     }
 
   /**
-    * RFC 9449 §8.2: every answer to a DPoP request carries a fresh nonce for the next one, so an
-    * active client is challenged only once. The request has already been decided, so when no nonce
-    * can be made the answer goes out without one, and the next request is challenged.
+    * RFC 9449 §8.2: an answer to a DPoP request carries a new nonce when the client needs one for
+    * its next request, so an active client is challenged only once. The request has already been
+    * decided, so when no nonce can be made the answer goes out without one.
     */
   private def rotateNonce(
-      nonces: DpopNonceValidator
+      verifier: DpopVerifier
   )(h: Handler[Any, Response, Request, Response]): Handler[Any, Response, Request, Response] =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
       def withNonce(response: Response): UIO[Response] =
         if (!usesDpop(request) || response.headers.rawHeaders(NonceHeader).nonEmpty)
           ZIO.succeed(response)
         else
-          nonces.createNonce.foldZIO(
-            e =>
-              ZIO
-                .logWarningCause("No DPoP nonce for this answer", Cause.fail(e))
-                .as(response),
-            nonce => ZIO.succeed(response.addHeader(NonceHeader, nonce.value: String))
-          )
+          verifier
+            .nextNonce(request)
+            .foldZIO(
+              e =>
+                ZIO
+                  .logWarningCause("No DPoP nonce for this answer", Cause.fail(e))
+                  .as(response),
+              next =>
+                ZIO.succeed(
+                  next.fold(response)(nonce => response.addHeader(NonceHeader, nonce.value: String))
+                )
+            )
       h(request).foldZIO(withNonce(_).flip, withNonce)
     })
 

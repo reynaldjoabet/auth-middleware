@@ -99,6 +99,7 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
         def createNonce: Task[DpopNonce]                                          = ZIO.fail(new TimeoutException("stalled"))
         def validateNonce(presented: Option[String]): Task[NonceValidationResult] =
           ZIO.succeed(NonceValidationResult.Valid)
+        def nextNonce(presented: Option[String]): Task[Option[DpopNonce]] = createNonce.asSome
       }
       for {
         app      <- routes(acceptsOnly)
@@ -120,6 +121,31 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
       } yield assertTrue(
         last == NonceValidationResult.Valid,
         late == NonceValidationResult.Invalid
+      )
+    },
+    test("stateless: an active client gets a new nonce from half the lifetime, and no challenge") {
+      val nonces = DpopNonceValidator.stateless(
+        new StatelessNonces(StatelessNonces.randomKey(), lifetime = FiveMinutes)
+      )
+      for {
+        // The proofs are dated with the system clock, so only the nonce ages here.
+        app     <- routes(nonces)
+        nonce   <- nonces.createNonce.map(n => Some(n.value: String))
+        _       <- TestClock.adjust(149.seconds)
+        before  <- call(app, nonce)
+        _       <- TestClock.adjust(1.second)
+        half    <- call(app, nonce)
+        _       <- TestClock.adjust(151.seconds)
+        renewed <- call(app, nonceOf(half))
+        expired <- call(app, nonce)
+      } yield assertTrue(
+        before.status.code == 200,
+        nonceOf(before).isEmpty,
+        half.status.code == 200,
+        nonceOf(half).isDefined,
+        renewed.status.code == 200,
+        expired.status.code == 401,
+        nonceOf(expired).isDefined
       )
     }
   )

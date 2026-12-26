@@ -53,15 +53,33 @@ final class StatelessNonces(
     presented match {
       case None        => NonceValidationResult.Missing
       case Some(value) =>
-        val madeAt = decode(value).flatMap(in =>
-          acceptedKeys.iterator.map(open(_, in)).collectFirst { case Some(seconds) => seconds }
-        )
-        val fresh = madeAt.exists { seconds =>
-          val age = now.getEpochSecond - seconds
-          age <= lifetime.toSeconds && -age <= forwardSkew.toSeconds
-        }
-        if (fresh) NonceValidationResult.Valid else NonceValidationResult.Invalid
+        if (acceptedAge(value, now).isDefined) NonceValidationResult.Valid
+        else NonceValidationResult.Invalid
     }
+
+  /**
+    * The nonce to send with an answer, if the client needs a new one. It keeps the nonce it
+    * presented for the first half of the lifetime (RFC 9449 §8.2: a client uses its nonce until the
+    * server supplies another). From then on, and when it presented none that [[check]] accepts, it
+    * gets a new one. A client that calls at least once in every half lifetime is therefore never
+    * refused for an expired nonce.
+    *
+    * Half is our choice; the RFC leaves the moment to the server.
+    */
+  def next(presented: Option[String], now: Instant): Option[DpopNonce] = {
+    val keeps = presented.flatMap(acceptedAge(_, now)).exists(_ * 2 < lifetime.toSeconds)
+    if (keeps) None else Some(create(now))
+  }
+
+  // Seconds since the nonce was made, slightly negative when another node's clock
+  // is ahead. `None` unless it is one of ours and still acceptable.
+  private def acceptedAge(value: String, now: Instant): Option[Long] =
+    decode(value)
+      .flatMap(in =>
+        acceptedKeys.iterator.map(open(_, in)).collectFirst { case Some(seconds) => seconds }
+      )
+      .map(now.getEpochSecond - _)
+      .filter(age => age <= lifetime.toSeconds && -age <= forwardSkew.toSeconds)
 
 }
 

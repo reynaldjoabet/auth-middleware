@@ -26,8 +26,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
 
   private val introspectionConfig = IntrospectionConfig(
     endpoint = uri"https://as.test.example/introspect",
-    clientId = "rs-client",
-    clientSecret = "s3cret"
+    introspectionClient = IntrospectionClient.Secret("rs-client", "s3cret")
   )
 
   /**

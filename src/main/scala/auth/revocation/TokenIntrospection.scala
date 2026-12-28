@@ -49,11 +49,12 @@ object TokenIntrospection {
   /**
     * @param endpoint
     *   the AS's introspection endpoint; https only — credentials and tokens transit this connection
-    * @param clientId
-    *   this resource server's client id at the AS (RFC 7662 requires the caller to authenticate,
-    *   otherwise introspection is a token oracle)
-    * @param clientSecret
-    *   secret for HTTP Basic authentication at the endpoint
+    * @param introspectionClient
+    *   this resource server's client id at the AS, and its client secret or signing key (RFC 7662
+    *   requires the caller to authenticate, otherwise introspection is a token oracle)
+    * @param responseVerifier
+    *   with it, the AS is asked for a signed answer (RFC 9701) and no other is trusted; without it,
+    *   plain JSON is accepted
     * @param cacheTtl
     *   how long a definitive answer (active / inactive) is reused for the same token. Bounds
     *   worst-case revocation latency; zero disables caching.
@@ -65,35 +66,30 @@ object TokenIntrospection {
     */
   final case class IntrospectionConfig(
       endpoint: Uri,
-      clientId: String,
-      clientSecret: String = "",
+      introspectionClient: IntrospectionClient,
+      responseVerifier: Option[IntrospectionResponseVerifier] = None,
       cacheTtl: FiniteDuration = 10.seconds,
       requestTimeout: FiniteDuration = 2.seconds,
-      cacheMaxEntries: Long = 100_000L,
-      privateKeyJwt: Option[PrivateKeyJwt] = None,
-      jwtResponse: Option[JwtIntrospectionConfig] = None
+      cacheMaxEntries: Long = 100_000L
   ) {
 
     require(
       endpoint.scheme.exists(_.value.equalsIgnoreCase("https")),
       "introspection endpoint must be https (client credentials and tokens transit it)"
     )
-    require(clientId.nonEmpty, "clientId must not be empty")
+    require(introspectionClient.clientId.nonEmpty, "the client id must not be empty")
     require(
-      clientSecret.nonEmpty != privateKeyJwt.isDefined,
-      "authenticate to the introspection endpoint with exactly one of a client secret " +
-        "or private_key_jwt"
+      introspectionClient match {
+        case IntrospectionClient.Secret(_, secret)     => secret.nonEmpty
+        case IntrospectionClient.SignedAssertion(_, _) => true
+      },
+      "the client secret must not be empty"
     )
     require(cacheTtl >= Duration.Zero, "cacheTtl must not be negative")
     require(requestTimeout > Duration.Zero, "requestTimeout must be positive")
 
     private[revocation] def exchange: IntrospectionExchange =
-      new IntrospectionExchange(
-        privateKeyJwt.fold(IntrospectionClient.Secret(clientId, clientSecret))(
-          IntrospectionClient.SignedAssertion(clientId, _)
-        ),
-        jwtResponse
-      )
+      new IntrospectionExchange(introspectionClient, responseVerifier)
 
   }
 

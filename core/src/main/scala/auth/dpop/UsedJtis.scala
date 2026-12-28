@@ -37,7 +37,7 @@ final class UsedJtis {
     .asMap()
 
   /**
-    * Atomic: `true` for the one call that spends `key`, `false` if it was already spent.
+    * Atomic: `true` for the one call that marks `key` used, `false` if it already was.
     */
   def markUsed(key: String, retention: FiniteDuration): Boolean =
     usedJtis.putIfAbsent(key, retention.toNanos) == null

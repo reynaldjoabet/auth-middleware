@@ -8,7 +8,7 @@ import app.infra.SharedStores
 import auth.accesstoken.{AccessTokenConfig, TokenVerification}
 import auth.dpop.*
 import auth.mtls.ClientCertificates
-import auth.revocation.{IntrospectionExchange, JwtIntrospectionConfig, TokenIntrospection}
+import auth.revocation.{IntrospectionExchange, IntrospectionResponseVerifier, TokenIntrospection}
 import com.nimbusds.jose.jwk.source.JWKSource
 import com.nimbusds.jose.proc.SecurityContext
 import io.opentelemetry.api.OpenTelemetry as OpenTelemetryApi
@@ -122,13 +122,13 @@ object Main extends ZIOAppDefault {
         serviceConfig.auth.mtlsForwardedCertHeader.map(
           ClientCertificates.fromForwardedHeader(serviceConfig.auth.mtlsTrustedProxies, _)
         )
-      configuredTokenIntrospection <- tokenIntrospection(serviceConfig.auth, keySource)
-      accessTokenValidator          = new AccessTokenValidator(
+      tokenIntrospection  <- makeTokenIntrospection(serviceConfig.auth, keySource)
+      accessTokenValidator = new AccessTokenValidator(
                                tokens,
                                keySource,
                                tokenDenylist,
                                authEvents,
-                               configuredTokenIntrospection,
+                               tokenIntrospection,
                                telemetry
                              )
       authentication = new AccessTokenAuth(
@@ -160,33 +160,42 @@ object Main extends ZIOAppDefault {
              .provide(Server.live, ZLayer.succeed(config))
     } yield ()
 
-  private def tokenIntrospection(
+  private def makeTokenIntrospection(
       auth: AuthSettings,
       keySource: JWKSource[SecurityContext]
   ): ZIO[Scope, Throwable, Option[TokenIntrospection]] =
     for {
-      server <-
+      endpointAndClient <-
         ZIO.fromEither(auth.introspection.endpointAndClient(auth.issuer)).mapError(new Exception(_))
-      made <- ZIO.foreach(server) { (endpoint, introspectionClient) =>
-                val signedAnswers = Option.when(auth.introspection.jwtResponse)(
-                  JwtIntrospectionConfig(auth.issuer.value, Set(auth.audience), keySource)
-                )
-                for {
-                  url        <- ZIO.fromEither(URL.decode(endpoint))
-                  httpClient <- CommonHttpClient.verifyingClient.build.map(_.get)
-                  asked      <- TokenIntrospection.make(
-                             CommonHttpClient(
-                               httpClient,
-                               Duration.fromScala(auth.introspection.requestTimeout),
-                               maxResponseBytes = 64 * 1024
-                             ),
-                             url,
-                             new IntrospectionExchange(introspectionClient, signedAnswers),
-                             auth.introspection.cacheTtl
-                           )
-                } yield asked
-              }
-    } yield made
+      tokenIntrospection <- ZIO.foreach(endpointAndClient) { (endpoint, introspectionClient) =>
+                              val responseVerifier = Option.when(auth.introspection.jwtResponse)(
+                                IntrospectionResponseVerifier(
+                                  auth.issuer.value,
+                                  Set(auth.audience),
+                                  keySource
+                                )
+                              )
+                              for {
+                                url                <- ZIO.fromEither(URL.decode(endpoint))
+                                httpClient         <- CommonHttpClient.verifyingClient.build.map(_.get)
+                                tokenIntrospection <- TokenIntrospection.make(
+                                                        CommonHttpClient(
+                                                          httpClient,
+                                                          Duration.fromScala(
+                                                            auth.introspection.requestTimeout
+                                                          ),
+                                                          maxResponseBytes = 64 * 1024
+                                                        ),
+                                                        url,
+                                                        new IntrospectionExchange(
+                                                          introspectionClient,
+                                                          responseVerifier
+                                                        ),
+                                                        auth.introspection.cacheTtl
+                                                      )
+                              } yield tokenIntrospection
+                            }
+    } yield tokenIntrospection
 
   // A proof used on one node must be refused on every other. Either the shared
   // store keeps the used proofs, or it keeps single-use nonces and a proof can't
@@ -198,7 +207,7 @@ object Main extends ZIOAppDefault {
   ): UIO[Option[DpopVerifier]] = {
     val dpopNonceSettings = serviceConfig.auth.dpop.nonce
     val sharedNonce       = dpopNonceSettings.enabled && dpopNonceSettings.mode == DpopNonceMode.Redis
-    val spentProofs       =
+    val dpopJtiStore      =
       if (sharedNonce) DpopJtiStore.inMemory
       else ZIO.succeed(sharedStores.jtis)
     val nonces =
@@ -218,7 +227,7 @@ object Main extends ZIOAppDefault {
           )
         )
     ZIO.when(serviceConfig.auth.dpop.enabled)(
-      spentProofs.zip(nonces).flatMap(DpopVerifier.make(DpopConfig(), _, _, authEvents))
+      dpopJtiStore.zip(nonces).flatMap(DpopVerifier.make(DpopConfig(), _, _, authEvents))
     )
   }
 

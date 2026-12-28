@@ -156,7 +156,7 @@ class AppConfigSpec extends FunSuite {
     )
     val introspectionConfig = appConfig.auth.introspectionConfig
     assert(introspectionConfig.isDefined)
-    assertEquals(introspectionConfig.get.clientId, "rs-client")
+    assertEquals(introspectionConfig.get.introspectionClient.clientId, "rs-client")
   }
 
   test("a forwarded client-certificate header without trusted proxies fails the boot") {

@@ -105,15 +105,16 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
     TokenIntrospection.http4s[IO](
       TokenIntrospection.IntrospectionConfig(
         endpoint = Endpoint,
-        clientId = ClientId,
-        clientSecret = if (privateKey) "" else "s3cret",
+        introspectionClient =
+          if (privateKey)
+            IntrospectionClient.SignedAssertion(ClientId, PrivateKeyJwt(rsKey, Issuer))
+          else IntrospectionClient.Secret(ClientId, "s3cret"),
         cacheTtl = Duration.Zero,
         // A cold JVM's first call (key loading, signing, the HTTP stack) can
         // take more than the 2 s default, which would read as Unavailable.
         requestTimeout = 10.seconds,
-        privateKeyJwt = Option.when(privateKey)(PrivateKeyJwt(rsKey, Issuer)),
-        jwtResponse = Option.when(signed)(
-          JwtIntrospectionConfig(Issuer, Set("https://api.test.example"), asKeys)
+        responseVerifier = Option.when(signed)(
+          IntrospectionResponseVerifier(Issuer, Set("https://api.test.example"), asKeys)
         )
       ),
       authServer.client
@@ -178,35 +179,42 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
     }
   }
 
-  test(
-    "private_key_jwt refuses a public key, and exactly one client auth is required"
-  ) {
+  test("a public key, an empty client id and an empty client secret are refused") {
     val _ = intercept[IllegalArgumentException](PrivateKeyJwt(rsKey.toPublicJWK, Issuer))
     val _ = intercept[IllegalArgumentException](
-      TokenIntrospection.IntrospectionConfig(
-        Endpoint,
-        ClientId,
-        "s3cret",
-        privateKeyJwt = Some(PrivateKeyJwt(rsKey, Issuer))
-      )
+      TokenIntrospection.IntrospectionConfig(Endpoint, IntrospectionClient.Secret("", "s3cret"))
     )
-    intercept[IllegalArgumentException](TokenIntrospection.IntrospectionConfig(Endpoint, ClientId))
+    intercept[IllegalArgumentException](
+      TokenIntrospection.IntrospectionConfig(Endpoint, IntrospectionClient.Secret(ClientId, ""))
+    )
+  }
+
+  test("printing the settings shows neither the client secret nor the private key") {
+    val printed = List(
+      IntrospectionClient.Secret(ClientId, "s3cret"),
+      IntrospectionClient.SignedAssertion(ClientId, PrivateKeyJwt(rsKey, Issuer))
+    ).map(TokenIntrospection.IntrospectionConfig(Endpoint, _).toString)
+    val privateValue = rsKey.getD.toString
+    assert(printed.forall(_.contains(ClientId)))
+    assert(!printed.exists(text => text.contains("s3cret") || text.contains(privateValue)))
   }
 
   // --- RFC 9701: signed responses ----------------------------------------------
 
   test("a signed response is asked for, and a verified one is believed") {
-    val authServer = new FakeAs(signedResponse(active = true), JwtIntrospectionConfig.MediaType)
+    val authServer =
+      new FakeAs(signedResponse(active = true), IntrospectionResponseVerifier.MediaType)
     for {
       client   <- introspection(authServer, signed = true)
       active   <- client.check("tok")
-      _         = assertEquals(authServer.header("Accept"), Some(JwtIntrospectionConfig.MediaType))
+      _         = assertEquals(authServer.header("Accept"), Some(IntrospectionResponseVerifier.MediaType))
       _         = assertEquals(active, TokenIntrospection.Result.Active)
-      inactive <- introspection(
-                    new FakeAs(signedResponse(active = false), JwtIntrospectionConfig.MediaType),
-                    signed = true
-                  )
-                    .flatMap(_.check("tok"))
+      inactive <-
+        introspection(
+          new FakeAs(signedResponse(active = false), IntrospectionResponseVerifier.MediaType),
+          signed = true
+        )
+          .flatMap(_.check("tok"))
     } yield assertEquals(inactive, TokenIntrospection.Result.Inactive)
   }
 
@@ -214,7 +222,7 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
     introspection(
       new FakeAs(
         signedResponse(active = true, aud = "https://api.test.example"),
-        JwtIntrospectionConfig.MediaType
+        IntrospectionResponseVerifier.MediaType
       ),
       signed = true
     )
@@ -239,7 +247,7 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
     )
     cases
       .traverse { (name, body) =>
-        introspection(new FakeAs(body, JwtIntrospectionConfig.MediaType), signed = true)
+        introspection(new FakeAs(body, IntrospectionResponseVerifier.MediaType), signed = true)
           .flatMap(_.check("tok"))
           .map(name -> _)
       }

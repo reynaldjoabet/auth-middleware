@@ -121,7 +121,7 @@ object PrivateKeyJwt {
 }
 
 /**
-  * Signed introspection responses (RFC 9701). The service asks for
+  * Checks signed introspection responses (RFC 9701). The service asks for
   * `application/token-introspection+jwt`, and believes an answer only when the authorization server
   * has signed it, so `active: true` cannot be forged or altered between the two, even by something
   * that can see inside TLS.
@@ -143,7 +143,7 @@ object PrivateKeyJwt {
   * @param keySource
   *   the authorization server's signing keys, usually the same JWK set as for access tokens
   */
-final case class JwtIntrospectionConfig(
+final class IntrospectionResponseVerifier(
     issuer: String,
     audiences: Set[String],
     keySource: JWKSource[SecurityContext],
@@ -179,11 +179,11 @@ final case class JwtIntrospectionConfig(
   private def processor(clientId: String): DefaultJWTProcessor[SecurityContext] = {
     val processor = new DefaultJWTProcessor[SecurityContext]()
     processor.setJWSTypeVerifier(
-      TokenVerification.typeVerifier(Set(JwtIntrospectionConfig.TokenType))
+      TokenVerification.typeVerifier(Set(IntrospectionResponseVerifier.TokenType))
     )
     processor.setJWSKeySelector(
       new JWSVerificationKeySelector[SecurityContext](
-        JwtIntrospectionConfig.Algorithms.asJava,
+        IntrospectionResponseVerifier.Algorithms.asJava,
         keySource
       )
     )
@@ -200,7 +200,7 @@ final case class JwtIntrospectionConfig(
 
 }
 
-object JwtIntrospectionConfig {
+object IntrospectionResponseVerifier {
 
   /**
     * RFC 9701 §10.3: the media type of the response, and (without `application/`) its JWT `typ`.

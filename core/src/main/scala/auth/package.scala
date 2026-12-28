@@ -20,7 +20,7 @@ type NonBlank =
 // Client-controlled charset for values YOU mint. For values you RECEIVE
 // from third parties, prefer the wider RFC grammars below.
 
-type ClientIdText   = Match["^[A-Za-z0-9._~:/-]{1,128}$"]
+type ClientIdText       = Match["^[A-Za-z0-9._~:/-]{1,128}$"]
 type Base64UrlNoPadding = Match["^[A-Za-z0-9_-]+$"]
 // SHA-256 base64url is exactly 43 chars (cnf.jkt, cnf.x5t#S256, ath).
 type Base64UrlSHA256 = Match["^[A-Za-z0-9_-]{43}$"]

@@ -52,17 +52,19 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
                  } yield response).orDie
                })
              )
-      httpClient <- TestServer.client(timeout, 10_000)
-      made       <- TokenIntrospection.make(
-                httpClient,
-                url / "introspect",
-                new IntrospectionExchange(
-                  introspectionClient,
-                  Option.when(signed)(JwtIntrospectionConfig(issuer, Set(audience), keySource))
-                ),
-                cacheTtl
-              )
-    } yield (made, received)
+      httpClient         <- TestServer.client(timeout, 10_000)
+      tokenIntrospection <- TokenIntrospection.make(
+                              httpClient,
+                              url / "introspect",
+                              new IntrospectionExchange(
+                                introspectionClient,
+                                Option.when(signed)(
+                                  IntrospectionResponseVerifier(issuer, Set(audience), keySource)
+                                )
+                              ),
+                              cacheTtl
+                            )
+    } yield (tokenIntrospection, received)
 
   private val active   = ZIO.succeed(Response.json("""{"active":true}"""))
   private val inactive = ZIO.succeed(Response.json("""{"active":false}"""))
@@ -70,7 +72,7 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
   private def answers(name: String, answer: UIO[Response], expected: IntrospectionResult) =
     test(name) {
       introspection(answer)
-        .flatMap((asked, _) => asked.check("the-token"))
+        .flatMap((tokenIntrospection, _) => tokenIntrospection.check("the-token"))
         .map(result => assertTrue(result == expected))
     }
 
@@ -100,7 +102,7 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
   private def signed(name: String, answer: UIO[Response], expected: IntrospectionResult) =
     test(s"signed answer: $name") {
       introspection(answer, signed = true)
-        .flatMap((asked, _) => asked.check("the-token"))
+        .flatMap((tokenIntrospection, _) => tokenIntrospection.check("the-token"))
         .map(result => assertTrue(result == expected))
     }
 
@@ -130,14 +132,14 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
     ),
     test("a server that doesn't answer in time is unavailable") {
       introspection(ZIO.never, timeout = 300.millis)
-        .flatMap((asked, _) => asked.check("the-token"))
+        .flatMap((tokenIntrospection, _) => tokenIntrospection.check("the-token"))
         .map(result => assertTrue(result == IntrospectionResult.Unavailable))
     },
     test("authenticates with the client secret and sends the token in the form") {
       for {
-        (asked, received) <- introspection(active)
-        _                 <- asked.check("the-token")
-        firstReceived     <- received.get.map(_.head)
+        (tokenIntrospection, received) <- introspection(active)
+        _                              <- tokenIntrospection.check("the-token")
+        firstReceived                  <- received.get.map(_.head)
       } yield assertTrue(
         // base64("rs-client:s3cret")
         firstReceived.headers.get("authorization").contains("Basic cnMtY2xpZW50OnMzY3JldA=="),
@@ -147,13 +149,13 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
     test("authenticates with a new signed assertion each time, and no secret") {
       val key = new ECKeyGenerator(Curve.P_256).keyID("rs-1").generate()
       for {
-        (asked, received) <-
+        (tokenIntrospection, received) <-
           introspection(
             active,
             IntrospectionClient.SignedAssertion("rs-client", PrivateKeyJwt(key, issuer))
           )
-        _         <- asked.check("one")
-        _         <- asked.check("two")
+        _         <- tokenIntrospection.check("one")
+        _         <- tokenIntrospection.check("two")
         requests  <- received.get
         assertions = requests.flatMap(_.form.get("client_assertion"))
       } yield assertTrue(
@@ -164,15 +166,15 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
     },
     test("an answer is reused; no answer is asked for again") {
       for {
-        up                <- Ref.make(false)
-        (asked, received) <-
+        up                             <- Ref.make(false)
+        (tokenIntrospection, received) <-
           introspection(
             up.getAndSet(true)
               .flatMap(if (_) active else ZIO.succeed(Response.internalServerError))
           )
-        failed                    <- asked.check("t")
-        firstIntrospectionResult  <- asked.check("t")
-        secondIntrospectionResult <- asked.check("t")
+        failed                    <- tokenIntrospection.check("t")
+        firstIntrospectionResult  <- tokenIntrospection.check("t")
+        secondIntrospectionResult <- tokenIntrospection.check("t")
         calls                     <- received.get
       } yield assertTrue(
         failed == IntrospectionResult.Unavailable,
@@ -183,12 +185,12 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
     },
     test("many requests for one token at once share one call") {
       for {
-        release           <- Promise.make[Nothing, Unit]
-        (asked, received) <- introspection(
-                               release.await *> active,
-                               cacheTtl = FiniteDuration(0, "seconds")
-                             )
-        waiting <- ZIO.foreach(1 to 50)(_ => asked.check("t").fork)
+        release                        <- Promise.make[Nothing, Unit]
+        (tokenIntrospection, received) <- introspection(
+                                            release.await *> active,
+                                            cacheTtl = FiniteDuration(0, "seconds")
+                                          )
+        waiting <- ZIO.foreach(1 to 50)(_ => tokenIntrospection.check("t").fork)
         _       <- received.get.repeatUntil(_.nonEmpty)
         // All of them must be waiting before the answer comes.
         _ <- ZIO.foreach(waiting)(_.status.repeatUntil {
@@ -205,11 +207,11 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
     },
     test("when the request that makes the call is cancelled, the others are told") {
       for {
-        (asked, received) <- introspection(ZIO.never)
-        first             <- asked.check("t").fork
-        _                 <- received.get.repeatUntil(_.nonEmpty)
-        second            <- asked.check("t").fork
-        _                 <- second.status.repeatUntil {
+        (tokenIntrospection, received) <- introspection(ZIO.never)
+        first                          <- tokenIntrospection.check("t").fork
+        _                              <- received.get.repeatUntil(_.nonEmpty)
+        second                         <- tokenIntrospection.check("t").fork
+        _                              <- second.status.repeatUntil {
                case Fiber.Status.Suspended(_, _, _) => true
                case _                               => false
              }

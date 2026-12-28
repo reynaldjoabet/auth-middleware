@@ -11,7 +11,7 @@ import zio.http.Request
   *   1. with `dpopNonceValidator` set, a proof without a valid nonce of ours is answered with a
   *      `use_dpop_nonce` challenge
   *   1. the proof is verified against the request, the token and the key the token is bound to
-  *   1. its `jti` is marked used in `usedProofs`, so that it can't be used again
+  *   1. its `jti` is marked used in `dpopJtiStore`, so that it can't be used again
   *
   * A store that can't answer fails the request closed with `503`.
   *
@@ -21,7 +21,7 @@ import zio.http.Request
   */
 final class DpopVerifier(
     proofs: DpopProofs,
-    usedProofs: DpopJtiStore,
+    dpopJtiStore: DpopJtiStore,
     val nonces: Option[DpopNonceValidator],
     events: AuthEvents
 ) {
@@ -48,7 +48,7 @@ final class DpopVerifier(
                  nonce
                )
              )
-      first <- usedProofs
+      first <- dpopJtiStore
                  .markUsed(key, proofs.retention)
                  .catchAll(e => unavailable("DPoP jti store", e))
       _ <- refuse(
@@ -112,12 +112,12 @@ object DpopVerifier {
 
   def make(
       dpopConfig: DpopConfig,
-      usedProofs: DpopJtiStore,
+      dpopJtiStore: DpopJtiStore,
       dpopNonceValidator: Option[DpopNonceValidator],
       authEvents: AuthEvents
   ): UIO[DpopVerifier] =
     ZIO.succeed(
-      new DpopVerifier(new DpopProofs(dpopConfig), usedProofs, dpopNonceValidator, authEvents)
+      new DpopVerifier(new DpopProofs(dpopConfig), dpopJtiStore, dpopNonceValidator, authEvents)
     )
 
 }

@@ -22,8 +22,7 @@ class IntrospectionCoalescingSpec extends CatsEffectSuite {
 
   private val config = IntrospectionConfig(
     endpoint = uri"https://as.test.example/introspect",
-    clientId = "rs-client",
-    clientSecret = "s3cret"
+    introspectionClient = IntrospectionClient.Secret("rs-client", "s3cret")
   )
 
   private def slowAs(calls: Ref[IO, Int], answer: IO[Response[IO]]): Client[IO] =

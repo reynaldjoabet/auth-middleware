@@ -28,7 +28,7 @@ object ConformanceSpec extends ZIOSpecDefault {
       Option.when(testCase.setup.nonces)(DpopNonceValidator.stateless(Conformance.nonces))
     val unavailable: DpopJtiStore = (_, _) => ZIO.fail(new TimeoutException("stalled"))
     for {
-      dpopJtiStore <- testCase.spentProofs match {
+      dpopJtiStore <- testCase.usedProofs match {
                         case Conformance.UsedProofs.InMemory => DpopJtiStore.inMemory
                         case Conformance.UsedProofs.Down     => ZIO.succeed(unavailable)
                       }

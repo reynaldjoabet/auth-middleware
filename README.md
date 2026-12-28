@@ -2395,7 +2395,7 @@ What each RFC asks of a resource server, and where this service does it.
 | 8693 §4.1 | Token exchange: the `act` claim names who acts for the subject. Only the current actor may inform access control; prior actors are for audit. A malformed `act` fails the token | `AuthContext.actor`; sent to the PDP as `subject.properties.act` |
 | 9396, 9700 §2.3 | `authorization_details`: a route can require a grant for this action at this location. One entry must meet the whole requirement; separate entries are separate grants | `requireAuthorizationDetail(AuthorizationDetailRequirement(...))` |
 | 7662, 7523, 10070 | Introspection, optionally authenticated with `private_key_jwt` (`client-auth = private-key-jwt`): a fresh assertion per request, typed `client-authentication+jwt`, its `aud` the issuer identifier alone | `TokenIntrospection`, `PrivateKeyJwt` |
-| 9701 | Signed introspection responses (`jwt-response = true`): believed only when the signature, `typ`, `iss`, `aud` and a recent `iat` check out; a plain-JSON answer fails closed | `JwtIntrospectionConfig` |
+| 9701 | Signed introspection responses (`jwt-response = true`): believed only when the signature, `typ`, `iss`, `aud` and a recent `iat` check out; a plain-JSON answer fails closed | `IntrospectionResponseVerifier` |
 | 4632 | The forwarded client-certificate header is read only from the proxy networks in `AUTH_MTLS_TRUSTED_PROXIES` | `ClientCertificates.fromForwardedHeader` |
 
 The others in the same family apply to authorization servers or clients, not to a resource server. They include RFC 6749, 7009, 7591/7592, 7636, 8252, 9126, 9207 and 10017.

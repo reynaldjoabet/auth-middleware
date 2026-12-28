@@ -42,12 +42,12 @@ enum IntrospectionClient {
   * The introspection request and the reading of its answer, without any HTTP library; both services
   * send exactly this.
   *
-  * @param signedAnswers
+  * @param responseVerifier
   *   ask for a signed answer (RFC 9701) and trust no other
   */
 final class IntrospectionExchange(
-    client: IntrospectionClient,
-    signedAnswers: Option[JwtIntrospectionConfig]
+    introspectionClient: IntrospectionClient,
+    responseVerifier: Option[IntrospectionResponseVerifier]
 ) {
 
   /**
@@ -56,21 +56,22 @@ final class IntrospectionExchange(
   def form(token: String): List[(String, String)] = {
     // The hint (RFC 7662 §2.1) spares the server a search through its token types.
     val question = List("token" -> token, "token_type_hint" -> "access_token")
-    client match {
+    introspectionClient match {
       case IntrospectionClient.Secret(_, _)                => question
       case IntrospectionClient.SignedAssertion(id, signer) => question ++ signer.formFields(id)
     }
   }
 
   val headers: List[(String, String)] = {
-    val authorization = client match {
+    val authorization = introspectionClient match {
       case IntrospectionClient.Secret(id, secret) =>
         val credentials = s"$id:$secret".getBytes(StandardCharsets.UTF_8)
         List("Authorization" -> s"Basic ${Base64.getEncoder.encodeToString(credentials)}")
       case IntrospectionClient.SignedAssertion(_, _) => Nil
     }
     val accept =
-      if (signedAnswers.isDefined) JwtIntrospectionConfig.MediaType else "application/json"
+      if (responseVerifier.isDefined) IntrospectionResponseVerifier.MediaType
+      else "application/json"
     ("Accept" -> accept) :: authorization
   }
 
@@ -80,9 +81,9 @@ final class IntrospectionExchange(
   def readResponse(status: Int, body: String): IntrospectionResult =
     if (status < 200 || status > 299) IntrospectionResult.Unavailable
     else {
-      val active = signedAnswers match {
+      val active = responseVerifier match {
         // Plain JSON from a server that ignored `Accept` isn't trusted.
-        case Some(expected) => expected.verify(body, client.clientId)
+        case Some(verifier) => verifier.verify(body, introspectionClient.clientId)
         case None           => readPlainResponse(body)
       }
       active match {

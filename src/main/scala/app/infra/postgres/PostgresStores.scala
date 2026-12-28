@@ -130,7 +130,7 @@ object PostgresStores {
 
   // An expired row is taken over rather than blocking the insert, so a jti
   // that is spent again after its retention reads the same as a fresh one.
-  private val insertUnusedJtis: Query[(Arr[String], Arr[Long]), String] =
+  private val markJtisUsed: Query[(Arr[String], Arr[Long]), String] =
     sql"""INSERT INTO auth.dpop_spent_jtis (jti, expires_at)
           SELECT k, now() + ms * interval '1 millisecond'
           FROM unnest($_text, $_int8) AS t(k, ms)
@@ -214,7 +214,7 @@ object PostgresStores {
                    }
         spent <- batcher[(String, FiniteDuration), Boolean] { (session, items) =>
                    session
-                     .execute(insertUnusedJtis)(sortedDistinct(items))
+                     .execute(markJtisUsed)(sortedDistinct(items))
                      .map(firstOccurrences(items.map(_._1), _))
                  }
         minted <- batcher[(String, FiniteDuration), Unit] { (session, items) =>

@@ -41,7 +41,7 @@ class ConformanceSpec extends FunSuite {
         DpopConfig(),
         AuthEvents.noop[IO],
         dpopNonceValidator = Option.when(testCase.setup.nonces)(dpopNonceValidator),
-        jtiStore = Option.when(testCase.spentProofs == Conformance.UsedProofs.Down)(unavailable)
+        jtiStore = Option.when(testCase.usedProofs == Conformance.UsedProofs.Down)(unavailable)
       )
       .map { verifier =>
         AccessTokenAuth

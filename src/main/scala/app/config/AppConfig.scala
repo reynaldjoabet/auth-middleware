@@ -10,7 +10,12 @@ import auth.{HttpsUriNoFragment, IssuerText, NonBlank}
 import auth.accesstoken.AccessTokenConfig
 import auth.dpop.DpopNonceValidator
 import auth.mtls.TrustedProxies
-import auth.revocation.{JwtIntrospectionConfig, PrivateKeyJwt, TokenIntrospection}
+import auth.revocation.{
+  IntrospectionClient,
+  IntrospectionResponseVerifier,
+  PrivateKeyJwt,
+  TokenIntrospection
+}
 import com.comcast.ip4s.{Host, Port}
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder
 import com.nimbusds.jose.jwk.JWK
@@ -360,9 +365,10 @@ final case class IntrospectionSettings(
             s"auth.introspection.$name is required when introspection is enabled"
           )
         )
-      val (secret, privateKeyJwt) = clientAuth match {
+      val id                  = required(clientId, "client-id")
+      val introspectionClient = clientAuth match {
         case IntrospectionClientAuth.ClientSecretBasic =>
-          (required(clientSecret, "client-secret").value, None)
+          IntrospectionClient.Secret(id, required(clientSecret, "client-secret").value)
         case IntrospectionClientAuth.PrivateKeyJwt =>
           val jwk =
             try JWK.parse(required(privateKey, "private-key").value)
@@ -372,17 +378,15 @@ final case class IntrospectionSettings(
                   s"auth.introspection.private-key is not a JWK: ${e.getMessage}"
                 )
             }
-          ("", Some(PrivateKeyJwt(jwk, issuer)))
+          IntrospectionClient.SignedAssertion(id, PrivateKeyJwt(jwk, issuer))
       }
       TokenIntrospection.IntrospectionConfig(
         endpoint = Uri.unsafeFromString(required(endpoint, "endpoint")),
-        clientId = required(clientId, "client-id"),
-        clientSecret = secret,
+        introspectionClient = introspectionClient,
         cacheTtl = cacheTtl,
         requestTimeout = requestTimeout,
-        privateKeyJwt = privateKeyJwt,
-        jwtResponse = Option.when(jwtResponse)(
-          JwtIntrospectionConfig(
+        responseVerifier = Option.when(jwtResponse)(
+          IntrospectionResponseVerifier(
             issuer,
             Set(audience),
             JWKSourceBuilder.create[SecurityContext](URI.create(jwksUri).toURL).build()

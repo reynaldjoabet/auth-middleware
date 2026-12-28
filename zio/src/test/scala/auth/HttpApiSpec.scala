@@ -46,7 +46,7 @@ object HttpApiSpec extends ZIOSpecDefault {
         entered <- Promise.make[Nothing, Unit]
         release <- Promise.make[Nothing, Unit]
         stalled  = Handler.fromZIO(entered.succeed(()) *> release.await.as(Response.text("ok")))
-        handler        = HttpApi.loadShedding(inFlight, max = 1)(stalled)
+        handler  = HttpApi.loadShedding(inFlight, max = 1)(stalled)
         held    <- call(handler, get("/me")).fork
         _       <- entered.await // the only permit is now taken
         shed    <- call(handler, get("/me"))
@@ -85,32 +85,34 @@ object HttpApiSpec extends ZIOSpecDefault {
           keySource.get(selector, context)
         }
       }
-      val validator =
+      val accessTokenValidator =
         new AccessTokenValidator(config, counting, TokenDenylist.none, new AuthEvents())
       val token = sign(claims())
       for {
-        first  <- validator.validate(token)
-        second <- validator.validate(token)
+        first  <- accessTokenValidator.validate(token)
+        second <- accessTokenValidator.validate(token)
       } yield assertTrue(first.isRight, second.isRight, lookups.get == 1)
     },
     test("an unreachable revocation store fails closed, and is asked again next time") {
       for {
-        calls <- Ref.make(0)
-        store  = new TokenDenylist {
-                  def isRevoked(tokenId: String): Task[Boolean] =
-                    calls.updateAndGet(_ + 1).flatMap { call =>
-                      if (call == 1) ZIO.fail(new RuntimeException("blip")) else ZIO.succeed(false)
-                    }
-                }
-        validator = new AccessTokenValidator(
-                      config,
-                      keySource,
-                      TokenDenylist.cached(store, FiniteDuration(1, MINUTES), 100L),
-                      new AuthEvents()
-                    )
+        calls        <- Ref.make(0)
+        tokenDenylist = new TokenDenylist {
+                          def isRevoked(tokenId: String): Task[Boolean] =
+                            calls.updateAndGet(_ + 1).flatMap { call =>
+                              if (call == 1) ZIO.fail(new RuntimeException("blip"))
+                              else ZIO.succeed(false)
+                            }
+                        }
+        accessTokenValidator =
+          new AccessTokenValidator(
+            config,
+            keySource,
+            TokenDenylist.cached(tokenDenylist, FiniteDuration(1, MINUTES), 100L),
+            new AuthEvents()
+          )
         token   = sign(claims(jti = Some("jti-blip")))
-        first  <- validator.validate(token)
-        second <- validator.validate(token)
+        first  <- accessTokenValidator.validate(token)
+        second <- accessTokenValidator.validate(token)
         asked  <- calls.get
       } yield assertTrue(
         first.left.toOption.exists {

@@ -35,34 +35,34 @@ object DpopNonceValidator {
     * the key accepts them. A client gets a new one from half the lifetime of the one it has
     * ([[StatelessNonces.next]]).
     */
-  def stateless(nonces: StatelessNonces): DpopNonceValidator =
+  def stateless(statelessNonces: StatelessNonces): DpopNonceValidator =
     new DpopNonceValidator {
       def createNonce: Task[DpopNonce] =
-        Clock.instant.flatMap(now => ZIO.attempt(nonces.create(now)))
+        Clock.instant.flatMap(now => ZIO.attempt(statelessNonces.create(now)))
       def validateNonce(presented: Option[String]): Task[NonceValidationResult] =
-        Clock.instant.flatMap(now => ZIO.attempt(nonces.check(presented, now)))
+        Clock.instant.flatMap(now => ZIO.attempt(statelessNonces.check(presented, now)))
       def nextNonce(presented: Option[String]): Task[Option[DpopNonce]] =
-        Clock.instant.flatMap(now => ZIO.attempt(nonces.next(presented, now)))
+        Clock.instant.flatMap(now => ZIO.attempt(statelessNonces.next(presented, now)))
     }
 
   /**
     * Nonces from a shared store, each accepted once.
     */
-  def fromStore(store: DpopNonceStore): DpopNonceValidator =
+  def fromStore(dpopNonceStore: DpopNonceStore): DpopNonceValidator =
     new DpopNonceValidator {
-      def createNonce: Task[DpopNonce]                                          = store.mint
+      def createNonce: Task[DpopNonce]                                          = dpopNonceStore.mint
       def validateNonce(presented: Option[String]): Task[NonceValidationResult] =
         presented match {
           case None        => ZIO.succeed(NonceValidationResult.Missing)
           case Some(value) =>
-            store
+            dpopNonceStore
               .consume(value)
               .map(first =>
                 if (first) NonceValidationResult.Valid else NonceValidationResult.Invalid
               )
         }
       // The presented nonce is used up, so the client always needs another.
-      def nextNonce(presented: Option[String]): Task[Option[DpopNonce]] = store.mint.asSome
+      def nextNonce(presented: Option[String]): Task[Option[DpopNonce]] = dpopNonceStore.mint.asSome
     }
 
 }

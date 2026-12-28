@@ -37,32 +37,32 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
     "fromStore semantics: absent → Missing, unknown → Invalid, minted → Valid exactly once"
   ) {
     for {
-      validator <- DpopNonceValidator.inMemory[IO]()
-      missing   <- validator.validateNonce(None)
-      unknown   <- validator.validateNonce(Some("nope"))
-      nonce     <- validator.createNonce
-      first     <- validator.validateNonce(Some(nonce.value: String))
-      second    <- validator.validateNonce(Some(nonce.value: String))
+      dpopNonceValidator          <- DpopNonceValidator.inMemory[IO]()
+      missing                     <- dpopNonceValidator.validateNonce(None)
+      unknown                     <- dpopNonceValidator.validateNonce(Some("nope"))
+      nonce                       <- dpopNonceValidator.createNonce
+      firstNonceValidationResult  <- dpopNonceValidator.validateNonce(Some(nonce.value: String))
+      secondNonceValidationResult <- dpopNonceValidator.validateNonce(Some(nonce.value: String))
     } yield {
       assertEquals(missing, NonceValidationResult.Missing)
       assertEquals(unknown, NonceValidationResult.Invalid)
-      assertEquals(first, NonceValidationResult.Valid)
-      assertEquals(second, NonceValidationResult.Invalid)
+      assertEquals(firstNonceValidationResult, NonceValidationResult.Valid)
+      assertEquals(secondNonceValidationResult, NonceValidationResult.Invalid)
     }
   }
 
   test("an absent nonce claim is Missing") {
     for {
-      validator <- newStore
-      result    <- validator.validateNonce(None)
-    } yield assertEquals(result, NonceStatus.Missing)
+      dpopNonceValidator    <- newStore
+      nonceValidationResult <- dpopNonceValidator.validateNonce(None)
+    } yield assertEquals(nonceValidationResult, NonceStatus.Missing)
   }
 
   test("createNonce → validateNonce round-trips") {
     for {
-      store  <- newStore
-      nonce  <- store.createNonce
-      status <- store.validateNonce(Some(nonce.value: String))
+      dpopNonceValidator <- newStore
+      nonce              <- dpopNonceValidator.createNonce
+      status             <- dpopNonceValidator.validateNonce(Some(nonce.value: String))
     } yield assertEquals(status, NonceStatus.Valid)
   }
 
@@ -91,18 +91,18 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
     "key rotation: a nonce minted under the retired key stays valid while it is in previousKeys"
   ) {
     for {
-      oldKey  <- DpopNonceValidator.randomKey[IO]
-      newKey  <- DpopNonceValidator.randomKey[IO]
-      before  <- DpopNonceValidator.stateless[IO](oldKey)
-      nonce   <- before.createNonce
-      rotated <- DpopNonceValidator
-                   .stateless[IO](newKey, previousKeys = List(oldKey))
-      dropped  <- DpopNonceValidator.stateless[IO](newKey)
-      graced   <- rotated.validateNonce(Some(nonce.value: String))
-      rejected <- dropped.validateNonce(Some(nonce.value: String))
+      oldKey                    <- DpopNonceValidator.randomKey[IO]
+      newKey                    <- DpopNonceValidator.randomKey[IO]
+      before                    <- DpopNonceValidator.stateless[IO](oldKey)
+      nonce                     <- before.createNonce
+      rotatedDpopNonceValidator <- DpopNonceValidator
+                                     .stateless[IO](newKey, previousKeys = List(oldKey))
+      dropped                       <- DpopNonceValidator.stateless[IO](newKey)
+      graced                        <- rotatedDpopNonceValidator.validateNonce(Some(nonce.value: String))
+      rejectedNonceValidationResult <- dropped.validateNonce(Some(nonce.value: String))
     } yield {
       assertEquals(graced, NonceStatus.Valid)
-      assertEquals(rejected, NonceStatus.Invalid)
+      assertEquals(rejectedNonceValidationResult, NonceStatus.Invalid)
     }
   }
 
@@ -111,18 +111,18 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
     // character carries padding bits the decoder ignores, so editing it leaves
     // the bytes unchanged for 1 nonce in 16 — which is not a tamper at all.
     for {
-      store   <- newStore
-      nonce   <- store.createNonce
-      bytes    = Base64.getUrlDecoder.decode(nonce.value: String)
-      tampered = bytes.indices.toList.map { i =>
+      dpopNonceValidator <- newStore
+      nonce              <- dpopNonceValidator.createNonce
+      bytes               = Base64.getUrlDecoder.decode(nonce.value: String)
+      tampered            = bytes.indices.toList.map { i =>
                    val copy = bytes.clone()
                    copy(i) = (copy(i) ^ 1).toByte
                    Base64.getUrlEncoder.withoutPadding.encodeToString(copy)
                  }
-      results <- tampered.traverse(t => store.validateNonce(Some(t)))
+      nonceValidationResults <- tampered.traverse(t => dpopNonceValidator.validateNonce(Some(t)))
     } yield {
-      assertEquals(results.size, bytes.length)
-      assertEquals(results.distinct, List(NonceStatus.Invalid))
+      assertEquals(nonceValidationResults.size, bytes.length)
+      assertEquals(nonceValidationResults.distinct, List(NonceStatus.Invalid))
     }
   }
 
@@ -130,20 +130,20 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
     "purpose binding: same-key ciphertext without the nonce AAD is Invalid (Duende DataProtector purpose)"
   ) {
     for {
-      key            <- DpopNonceValidator.randomKey[IO]
-      validator      <- DpopNonceValidator.stateless[IO](key)
-      now            <- IO.realTime.map(_.toSeconds)
-      foreignPurpose <- IO(encryptTimestamp(key, now, aad = None))
-      status         <- validator.validateNonce(Some(foreignPurpose))
+      key                <- DpopNonceValidator.randomKey[IO]
+      dpopNonceValidator <- DpopNonceValidator.stateless[IO](key)
+      now                <- IO.realTime.map(_.toSeconds)
+      foreignPurpose     <- IO(encryptTimestamp(key, now, aad = None))
+      status             <- dpopNonceValidator.validateNonce(Some(foreignPurpose))
     } yield assertEquals(status, NonceStatus.Invalid)
   }
 
   test("garbage and empty values are unacceptable") {
     for {
-      store   <- newStore
-      garbage <- store.validateNonce(Some("not-a-nonce"))
-      empty   <- store.validateNonce(Some(""))
-      tooLong <- store.validateNonce(Some("x" * 1024))
+      dpopNonceValidator <- newStore
+      garbage            <- dpopNonceValidator.validateNonce(Some("not-a-nonce"))
+      empty              <- dpopNonceValidator.validateNonce(Some(""))
+      tooLong            <- dpopNonceValidator.validateNonce(Some("x" * 1024))
     } yield {
       assertEquals(garbage, NonceStatus.Invalid)
       assertEquals(empty, NonceStatus.Invalid)
@@ -153,21 +153,21 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
 
   test("a nonce older than its lifetime is unacceptable") {
     for {
-      key    <- DpopNonceValidator.randomKey[IO]
-      store  <- DpopNonceValidator.stateless[IO](key)
-      now    <- IO.realTime.map(_.toSeconds)
-      stale  <- IO(encryptTimestamp(key, now - 3600))
-      status <- store.validateNonce(Some(stale))
+      key                <- DpopNonceValidator.randomKey[IO]
+      dpopNonceValidator <- DpopNonceValidator.stateless[IO](key)
+      now                <- IO.realTime.map(_.toSeconds)
+      stale              <- IO(encryptTimestamp(key, now - 3600))
+      status             <- dpopNonceValidator.validateNonce(Some(stale))
     } yield assertEquals(status, NonceStatus.Invalid)
   }
 
   test("a nonce from the future beyond the forward skew is unacceptable") {
     for {
-      key    <- DpopNonceValidator.randomKey[IO]
-      store  <- DpopNonceValidator.stateless[IO](key)
-      now    <- IO.realTime.map(_.toSeconds)
-      future <- IO(encryptTimestamp(key, now + 3600))
-      status <- store.validateNonce(Some(future))
+      key                <- DpopNonceValidator.randomKey[IO]
+      dpopNonceValidator <- DpopNonceValidator.stateless[IO](key)
+      now                <- IO.realTime.map(_.toSeconds)
+      future             <- IO(encryptTimestamp(key, now + 3600))
+      status             <- dpopNonceValidator.validateNonce(Some(future))
     } yield assertEquals(status, NonceStatus.Invalid)
   }
 
@@ -175,13 +175,13 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
     "trade-off vs inMemory: a stateless nonce is reusable within its lifetime (freshness proof, not single-use)"
   ) {
     for {
-      store  <- newStore
-      nonce  <- store.createNonce
-      first  <- store.validateNonce(Some(nonce.value: String))
-      second <- store.validateNonce(Some(nonce.value: String))
+      dpopNonceValidator          <- newStore
+      nonce                       <- dpopNonceValidator.createNonce
+      firstNonceValidationResult  <- dpopNonceValidator.validateNonce(Some(nonce.value: String))
+      secondNonceValidationResult <- dpopNonceValidator.validateNonce(Some(nonce.value: String))
     } yield {
-      assertEquals(first, NonceStatus.Valid)
-      assertEquals(second, NonceStatus.Valid)
+      assertEquals(firstNonceValidationResult, NonceStatus.Valid)
+      assertEquals(secondNonceValidationResult, NonceStatus.Valid)
     }
   }
 
@@ -234,8 +234,8 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
       validatorNode <- statelessApp(shared = Some(key))
     } yield (issuerNode, validatorNode)
 
-    nodes.use { case (issuer, app) =>
-      issuer.createNonce.flatMap { nonce =>
+    nodes.use { case (issuerDpopNonceValidator, app) =>
+      issuerDpopNonceValidator.createNonce.flatMap { nonce =>
         app
           .run(
             dpopRequest(

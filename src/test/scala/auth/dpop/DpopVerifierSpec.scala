@@ -347,13 +347,13 @@ class DpopVerifierSpec extends DpopBaseSuite {
     * in-memory one when `None`).
     */
   private def node(
-      store: Option[DpopJtiStore[IO]]
+      dpopJtiStore: Option[DpopJtiStore[IO]]
   ): Resource[IO, HttpApp[IO]] =
     DpopVerifier
       .default[IO](
         DpopConfig(),
         AuthEvents.noop[IO],
-        jtiStore = store
+        jtiStore = dpopJtiStore
       )
       .map { verifier =>
         AccessTokenAuth
@@ -420,13 +420,13 @@ class DpopVerifierSpec extends DpopBaseSuite {
   }
 
   test("an unreachable jti store fails closed with 503, never accepting the proof") {
-    val token  = sign(dpopBoundClaims())
-    val proof  = dpopProof("GET", accountsUri.renderString, token)
-    val broken = new DpopJtiStore[IO] {
+    val token              = sign(dpopBoundClaims())
+    val proof              = dpopProof("GET", accountsUri.renderString, token)
+    val brokenDpopJtiStore = new DpopJtiStore[IO] {
       def markUsed(key: String, retention: FiniteDuration): IO[Boolean] =
         IO.raiseError(new java.util.concurrent.TimeoutException("redis stalled"))
     }
-    node(Some(broken)).use(
+    node(Some(brokenDpopJtiStore)).use(
       _.run(dpopRequest(token, proof))
         .map(r => assertEquals(r.status, Status.ServiceUnavailable))
     )

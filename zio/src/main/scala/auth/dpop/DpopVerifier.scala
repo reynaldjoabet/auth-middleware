@@ -8,14 +8,14 @@ import zio.http.Request
   * Verifies the DPoP proof (RFC 9449) sent with a DPoP-bound access token. The rules are
   * [[DpopProofs]], shared with the http4s service; this adds the effects around them:
   *
-  *   1. with `nonces` set, a proof without a valid nonce of ours is answered with a
+  *   1. with `dpopNonceValidator` set, a proof without a valid nonce of ours is answered with a
   *      `use_dpop_nonce` challenge
   *   1. the proof is verified against the request, the token and the key the token is bound to
   *   1. its `jti` is spent in `spentProofs`, so that it can't be used again
   *
   * A store that can't answer fails the request closed with `503`.
   *
-  * @param nonces
+  * @param dpopNonceValidator
   *   without nonces, a proof an attacker keeps from reaching this service can be replayed later;
   *   see [[SenderConstraintPolicy]]
   */
@@ -64,10 +64,10 @@ final class DpopVerifier(
     */
   def nextNonce(request: Request): Task[Option[DpopNonce]] =
     ZIO
-      .foreach(nonces)(validator =>
+      .foreach(nonces)(dpopNonceValidator =>
         ZIO
           .attempt(parse(request).toOption.flatMap(_.nonce))
-          .flatMap(validator.nextNonce)
+          .flatMap(dpopNonceValidator.nextNonce)
       )
       .map(_.flatten)
 
@@ -75,22 +75,22 @@ final class DpopVerifier(
     proofs.parse(request.headers.rawHeaders("DPoP").toList)
 
   private def acceptedNonce(
-      validator: DpopNonceValidator,
+      dpopNonceValidator: DpopNonceValidator,
       proof: DpopProof
   ): IO[AuthError, String] =
-    validator
+    dpopNonceValidator
       .validateNonce(proof.nonce)
       .catchAll(e => unavailable("DPoP nonce store", e))
-      .flatMap(result =>
-        proofs.nonceOutcome(proof.nonce, result) match {
+      .flatMap(nonceValidationResult =>
+        proofs.nonceOutcome(proof.nonce, nonceValidationResult) match {
           case Right(nonce) => ZIO.succeed(nonce)
           case Left(detail) =>
-            validator.createNonce
+            dpopNonceValidator.createNonce
               .catchAll(e => unavailable("DPoP nonce store", e))
               .flatMap { fresh =>
                 // A challenge is a normal part of the protocol, not a failure.
-                val challenge = AuthError.UseDpopNonce(fresh)
-                events.challenged(challenge, detail) *> ZIO.fail(challenge)
+                val authError = AuthError.UseDpopNonce(fresh)
+                events.challenged(authError, detail) *> ZIO.fail(authError)
               }
         }
       )
@@ -103,19 +103,21 @@ final class DpopVerifier(
   private def unavailable(store: String, error: Throwable): IO[AuthError, Nothing] =
     refuse(AuthError.ValidationUnavailable, s"$store unavailable: ${error.getMessage}")
 
-  private def refuse(error: AuthError, detail: String): IO[AuthError, Nothing] =
-    events.failed(error, detail) *> ZIO.fail(error)
+  private def refuse(authError: AuthError, detail: String): IO[AuthError, Nothing] =
+    events.failed(authError, detail) *> ZIO.fail(authError)
 
 }
 
 object DpopVerifier {
 
   def make(
-      config: DpopConfig,
+      dpopConfig: DpopConfig,
       spentProofs: DpopJtiStore,
-      nonces: Option[DpopNonceValidator],
-      events: AuthEvents
+      dpopNonceValidator: Option[DpopNonceValidator],
+      authEvents: AuthEvents
   ): UIO[DpopVerifier] =
-    ZIO.succeed(new DpopVerifier(new DpopProofs(config), spentProofs, nonces, events))
+    ZIO.succeed(
+      new DpopVerifier(new DpopProofs(dpopConfig), spentProofs, dpopNonceValidator, authEvents)
+    )
 
 }

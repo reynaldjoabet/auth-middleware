@@ -40,73 +40,80 @@ object ServiceConfigSpec extends ZIOSpecDefault {
 
   def spec = suite("ServiceConfig")(
     test("reads every value of the shipped application.conf") {
-      shipped().map { config =>
+      shipped().map { serviceConfig =>
         assertTrue(
-          config.logLevel.name == "INFO",
-          config.http.host == "0.0.0.0",
-          config.http.port == 8080,
-          config.http.idleTimeout.toSeconds == 60L,
-          config.http.drainDelay.toSeconds == 5L,
-          config.http.shutdownTimeout.toSeconds == 20L,
-          config.http.maxInFlight == 1024,
-          config.http.requestTimeout.toSeconds == 10L,
-          config.auth.issuer.value == "https://issuer.example",
-          config.auth.audience == "api",
-          config.auth.jwksUri.value == "https://issuer.example/jwks",
-          config.auth.cache.verifiedTokens == 100000L,
-          config.auth.cache.verifiedTokenTtl.toMinutes == 5L,
-          config.auth.toAccessTokenConfig.revocationCacheTtl.toMillis == 1000L,
-          config.redis.mode == RedisMode.Standalone,
-          config.redis.nodes.map(node => s"${node.host}:${node.port}") == List("localhost:6379"),
-          config.redis.username == "default",
-          config.redis.password.isEmpty,
-          config.redis.database == 0,
-          !config.redis.tls,
-          config.redis.clientName == "auth-middleware-zio",
-          config.redis.connectTimeout.toSeconds == 10L,
-          config.redis.pingInterval.toSeconds == 60L,
-          config.redis.pingTimeout.toSeconds == 30L,
-          config.redis.commandTimeout.toMillis == 250L
+          serviceConfig.logLevel.name == "INFO",
+          serviceConfig.http.host == "0.0.0.0",
+          serviceConfig.http.port == 8080,
+          serviceConfig.http.idleTimeout.toSeconds == 60L,
+          serviceConfig.http.drainDelay.toSeconds == 5L,
+          serviceConfig.http.shutdownTimeout.toSeconds == 20L,
+          serviceConfig.http.maxInFlight == 1024,
+          serviceConfig.http.requestTimeout.toSeconds == 10L,
+          serviceConfig.auth.issuer.value == "https://issuer.example",
+          serviceConfig.auth.audience == "api",
+          serviceConfig.auth.jwksUri.value == "https://issuer.example/jwks",
+          serviceConfig.auth.cache.verifiedTokens == 100000L,
+          serviceConfig.auth.cache.verifiedTokenTtl.toMinutes == 5L,
+          serviceConfig.auth.toAccessTokenConfig.revocationCacheTtl.toMillis == 1000L,
+          serviceConfig.redis.mode == RedisMode.Standalone,
+          serviceConfig.redis.nodes.map(node => s"${node.host}:${node.port}") == List(
+            "localhost:6379"
+          ),
+          serviceConfig.redis.username == "default",
+          serviceConfig.redis.password.isEmpty,
+          serviceConfig.redis.database == 0,
+          !serviceConfig.redis.tls,
+          serviceConfig.redis.clientName == "auth-middleware-zio",
+          serviceConfig.redis.connectTimeout.toSeconds == 10L,
+          serviceConfig.redis.pingInterval.toSeconds == 60L,
+          serviceConfig.redis.pingTimeout.toSeconds == 30L,
+          serviceConfig.redis.commandTimeout.toMillis == 250L
         )
       }
     },
     // Optional or with a default: a wrong key name would go unnoticed above.
     test("reads the optional log level and password, and never prints the password") {
-      shipped("LOG_LEVEL = debug, REDIS_PASSWORD = hunter2").map { config =>
+      shipped("LOG_LEVEL = debug, REDIS_PASSWORD = hunter2").map { serviceConfig =>
         assertTrue(
-          config.logLevel.name == "DEBUG",
-          config.redis.password.map(_.stringValue).contains("hunter2"),
-          !config.toString.contains("hunter2")
+          serviceConfig.logLevel.name == "DEBUG",
+          serviceConfig.redis.password.map(_.stringValue).contains("hunter2"),
+          !serviceConfig.toString.contains("hunter2")
         )
       }
     },
     test("reads the drain delay, which may be zero") {
-      shipped("HTTP_DRAIN_DELAY = 0s").map(config => assertTrue(config.http.drainDelay.toMillis == 0L))
+      shipped("HTTP_DRAIN_DELAY = 0s").map(config =>
+        assertTrue(config.http.drainDelay.toMillis == 0L)
+      )
     },
     test("reads a cluster") {
       shipped(
         """REDIS_MODE = Cluster
           |app.redis.nodes = [ { host = a, port = 1 }, { host = b, port = 2 } ]""".stripMargin
-      ).map(config => assertTrue(config.redis.mode == RedisMode.Cluster, config.redis.nodes.size == 2))
+      ).map(config =>
+        assertTrue(config.redis.mode == RedisMode.Cluster, config.redis.nodes.size == 2)
+      )
     },
     test("reads the stores, the database and the invalidation feed") {
       shipped(
         """STORE_BACKEND = postgres, STORE_PG_SESSIONS = 4, DB_PASSWORD = hunter2, DB_HOST = db
           |REVOCATION_KAFKA_ENABLED = true, KAFKA_BOOTSTRAP_SERVERS = "a:1, b:2"
           |app.revocation.kafka.properties { "security.protocol" = SASL_SSL }""".stripMargin
-      ).map { config =>
-        val (store, kafka) = (config.store.postgres, config.revocation.kafka)
+      ).map { serviceConfig =>
+        val (postgresStoreSettings, kafka) =
+          (serviceConfig.store.postgres, serviceConfig.revocation.kafka)
         assertTrue(
-          config.store.backend == StoreBackend.Postgres,
-          store.sessions == 4,
-          store.commandTimeout.toMillis == 250L,
-          !store.synchronousCommit,
-          store.sweepInterval.toSeconds == 30L,
-          store.sweepBatch == 1000,
-          config.db.host == "db",
-          config.db.port == 5432,
-          config.db.name == "auth",
-          config.db.user == "auth",
+          serviceConfig.store.backend == StoreBackend.Postgres,
+          postgresStoreSettings.sessions == 4,
+          postgresStoreSettings.commandTimeout.toMillis == 250L,
+          !postgresStoreSettings.synchronousCommit,
+          postgresStoreSettings.sweepInterval.toSeconds == 30L,
+          postgresStoreSettings.sweepBatch == 1000,
+          serviceConfig.db.host == "db",
+          serviceConfig.db.port == 5432,
+          serviceConfig.db.name == "auth",
+          serviceConfig.db.user == "auth",
           kafka.enabled,
           kafka.servers == List("a:1", "b:2"),
           kafka.topic == "auth.token-invalidations",
@@ -116,16 +123,16 @@ object ServiceConfigSpec extends ZIOSpecDefault {
           kafka.retryBackoff.toSeconds == 2L,
           kafka.properties.view.mapValues(_.stringValue).toMap ==
             Map("security.protocol" -> "SASL_SSL"),
-          !config.toString.contains("hunter2")
+          !serviceConfig.toString.contains("hunter2")
         )
       }
     },
     test("without the variables: Redis, and no feed") {
-      shipped().map(config =>
+      shipped().map(serviceConfig =>
         assertTrue(
-          config.store.backend == StoreBackend.Redis,
-          !config.revocation.kafka.enabled,
-          config.revocation.kafka.properties.isEmpty
+          serviceConfig.store.backend == StoreBackend.Redis,
+          !serviceConfig.revocation.kafka.enabled,
+          serviceConfig.revocation.kafka.properties.isEmpty
         )
       )
     },
@@ -154,15 +161,15 @@ object ServiceConfigSpec extends ZIOSpecDefault {
            |app.auth.dpop.nonce.previous-keys = [ "$key" ]
            |AUTH_MTLS_FORWARDED_CERT_HEADER = X-Forwarded-Client-Cert
            |AUTH_MTLS_TRUSTED_PROXIES = "10.0.0.0/8, fd00::/8"""".stripMargin
-      ).map { config =>
-        val nonce = config.auth.dpop.nonce
+      ).map { serviceConfig =>
+        val dpopNonceSettings = serviceConfig.auth.dpop.nonce
         assertTrue(
-          nonce.mode == DpopNonceMode.Redis,
-          nonce.key.exists(_.secretKey.getEncoded.length == 32),
-          nonce.previousKeys.size == 1,
-          config.auth.mtlsForwardedCertHeader.contains("X-Forwarded-Client-Cert"),
-          config.auth.mtlsTrustedProxies.size == 2,
-          !config.toString.contains(key)
+          dpopNonceSettings.mode == DpopNonceMode.Redis,
+          dpopNonceSettings.key.exists(_.secretKey.getEncoded.length == 32),
+          dpopNonceSettings.previousKeys.size == 1,
+          serviceConfig.auth.mtlsForwardedCertHeader.contains("X-Forwarded-Client-Cert"),
+          serviceConfig.auth.mtlsTrustedProxies.size == 2,
+          !serviceConfig.toString.contains(key)
         )
       }
     },
@@ -190,10 +197,10 @@ object ServiceConfigSpec extends ZIOSpecDefault {
         s"""$introspecting
            |AUTH_INTROSPECTION_CLIENT_AUTH = private-key-jwt
            |AUTH_INTROSPECTION_PRIVATE_KEY = \"\"\"${key.toJSONString}\"\"\"""".stripMargin
-      ).map(config =>
+      ).map(serviceConfig =>
         assertTrue(
-          config.auth.introspection.server(config.auth.issuer).exists(_.isDefined),
-          !config.toString.contains(key.getD.toString)
+          serviceConfig.auth.introspection.server(serviceConfig.auth.issuer).exists(_.isDefined),
+          !serviceConfig.toString.contains(key.getD.toString)
         )
       )
     },

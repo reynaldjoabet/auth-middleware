@@ -43,23 +43,23 @@ object SharedStoresSpec extends ZIOSpecDefault {
     suite(name)(
       test("a proof is spent once") {
         for {
-          stores <- backend.map(_.stores)
-          jti     = key()
-          first  <- stores.jtis.markUsed(jti, 1.minute)
-          second <- stores.jtis.markUsed(jti, 1.minute)
-          other  <- stores.jtis.markUsed(key(), 1.minute)
+          sharedStores <- backend.map(_.stores)
+          jti           = key()
+          first        <- sharedStores.jtis.markUsed(jti, 1.minute)
+          second       <- sharedStores.jtis.markUsed(jti, 1.minute)
+          other        <- sharedStores.jtis.markUsed(key(), 1.minute)
         } yield assertTrue(first, !second, other)
       },
       test("of 32 nodes spending one proof at once, exactly one wins") {
         for {
-          stores <- backend.map(_.stores)
-          jti     = key()
-          wins   <- ZIO.foreachPar(1 to 32)(_ => stores.jtis.markUsed(jti, 1.minute))
+          sharedStores <- backend.map(_.stores)
+          jti           = key()
+          wins         <- ZIO.foreachPar(1 to 32)(_ => sharedStores.jtis.markUsed(jti, 1.minute))
         } yield assertTrue(wins.count(identity) == 1)
       },
       test("a revoked token is revoked until its expiry; others are not") {
         for {
-          backend             <- backend
+          backend       <- backend
           (live, lapsed) = (key(), key())
           before        <- backend.stores.denylist.isRevoked(live)
           _             <- backend.revoke(live, 1.minute)
@@ -71,23 +71,23 @@ object SharedStoresSpec extends ZIOSpecDefault {
       },
       test("a nonce is good once; an unknown or expired one never") {
         for {
-          stores  <- backend.map(_.stores)
-          nonces   = stores.nonces(1.minute)
-          nonce   <- nonces.mint
-          first   <- nonces.consume(nonce.value)
-          second  <- nonces.consume(nonce.value)
-          unknown <- nonces.consume(key())
-          stale   <- stores.nonces(1.milli).mint
-          _       <- soon
-          expired <- nonces.consume(stale.value)
+          sharedStores  <- backend.map(_.stores)
+          dpopNonceStore = sharedStores.nonces(1.minute)
+          nonce         <- dpopNonceStore.mint
+          first         <- dpopNonceStore.consume(nonce.value)
+          second        <- dpopNonceStore.consume(nonce.value)
+          unknown       <- dpopNonceStore.consume(key())
+          stale         <- sharedStores.nonces(1.milli).mint
+          _             <- soon
+          expired       <- dpopNonceStore.consume(stale.value)
         } yield assertTrue(first, !second, !unknown, !expired)
       },
       test("of 32 requests with one nonce at once, exactly one succeeds") {
         for {
-          stores <- backend.map(_.stores)
-          nonces  = stores.nonces(1.minute)
-          nonce  <- nonces.mint
-          wins   <- ZIO.foreachPar(1 to 32)(_ => nonces.consume(nonce.value))
+          sharedStores  <- backend.map(_.stores)
+          dpopNonceStore = sharedStores.nonces(1.minute)
+          nonce         <- dpopNonceStore.mint
+          wins          <- ZIO.foreachPar(1 to 32)(_ => dpopNonceStore.consume(nonce.value))
         } yield assertTrue(wins.count(identity) == 1)
       }
     )

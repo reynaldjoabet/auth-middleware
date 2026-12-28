@@ -37,12 +37,12 @@ object PostgresFixture {
 
   def withPool(size: Int, timeout: FiniteDuration): ZIO[Scope, Throwable, PostgresFixture] =
     for {
-      config   <- TestServers.database()
-      pool <- PostgresPool.scoped(config, "test", size, timeout)
+      dbSettings   <- TestServers.database()
+      postgresPool <- PostgresPool.scoped(dbSettings, "test", size, timeout)
     } yield new PostgresFixture(
-      pool,
-      PostgresStores.stores(pool),
-      PostgresStores.stores(pool, retentionMargin = Duration.Zero)
+      postgresPool,
+      PostgresStores.stores(postgresPool),
+      PostgresStores.stores(postgresPool, retentionMargin = Duration.Zero)
     )
 
 }

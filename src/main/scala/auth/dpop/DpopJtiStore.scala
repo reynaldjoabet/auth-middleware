@@ -39,8 +39,8 @@ object DpopJtiStore {
     */
   def inMemory[F[_]: Sync]: F[DpopJtiStore[F]] =
     Sync[F].delay {
-      val spent = new SpentJtis
-      (key, retention) => Sync[F].delay(spent.markUsed(key, retention))
+      val spentJtis = new SpentJtis
+      (key, retention) => Sync[F].delay(spentJtis.markUsed(key, retention))
     }
 
 }

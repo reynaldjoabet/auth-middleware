@@ -24,22 +24,27 @@ object ReadinessDrainSpec extends ZIOSpecDefault {
     }
 
   private val authentication = {
-    val events = new AuthEvents()
+    val authEvents = new AuthEvents()
     new AccessTokenAuth(
-      new AccessTokenValidator(TestTokens.config, TestTokens.keySource, TokenDenylist.none, events),
-      events
+      new AccessTokenValidator(
+        TestTokens.config,
+        TestTokens.keySource,
+        TokenDenylist.none,
+        authEvents
+      ),
+      authEvents
     )
   }
 
   /**
     * The service's own routes on a free port, drained for 5 seconds.
     */
-  private def start(settings: HttpSettings): Task[(Int, Fiber[Throwable, Nothing])] =
+  private def start(httpSettings: HttpSettings): Task[(Int, Fiber[Throwable, Nothing])] =
     for {
       listening <- Promise.make[Nothing, Int]
       serving   <- (ZIO.serviceWithZIO[Server](_.port).flatMap(listening.succeed).forkDaemon *>
                    ReadinessDrain.serve(5.seconds)(draining =>
-                     HttpApi.routes(authentication, settings, draining = draining)
+                     HttpApi.routes(authentication, httpSettings, draining = draining)
                    ))
                    .provide(Server.defaultWith(_.onAnyOpenPort))
                    .fork
@@ -50,8 +55,8 @@ object ReadinessDrainSpec extends ZIOSpecDefault {
     test("on shutdown only /ready fails, for the whole delay; then connections are refused") {
       val token = TestTokens.sign(TestTokens.claims())
       for {
-        settings        <- ServiceConfigSpec.shipped().map(_.http)
-        (port, serving) <- start(settings)
+        httpSettings    <- ServiceConfigSpec.shipped().map(_.http)
+        (port, serving) <- start(httpSettings)
         before          <- get(port, "/ready").repeatUntil(_._1 != 404)
         stopping        <- serving.interrupt.fork
         draining        <- get(port, "/ready").repeatUntil(_._1 != 200)

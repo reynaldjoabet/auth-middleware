@@ -54,7 +54,7 @@ final class AccessTokenAuth(
       case Right((scheme, token)) =>
         for {
           context <- validator.validate(token).absolve
-          _   <- SenderConstraint.of(context, scheme, policy) match {
+          _       <- SenderConstraint.of(context, scheme, policy) match {
                  case SenderConstraint.Accepted               => ZIO.unit
                  case SenderConstraint.Refused(error, detail) => refuse(error, detail)
                  case SenderConstraint.Proof(jkt)             =>
@@ -94,9 +94,10 @@ final class AccessTokenAuth(
                 ZIO
                   .logWarningCause("No DPoP nonce for this answer", Cause.fail(error))
                   .as(response),
-              next =>
+              nextDpopNonce =>
                 ZIO.succeed(
-                  next.fold(response)(nonce => response.addHeader(NonceHeader, nonce.value: String))
+                  nextDpopNonce
+                    .fold(response)(nonce => response.addHeader(NonceHeader, nonce.value: String))
                 )
             )
       handler(request).foldZIO(withNonce(_).flip, withNonce)
@@ -111,14 +112,14 @@ final class AccessTokenAuth(
   private def authorization(request: Request): List[String] =
     request.headers.rawHeaders("Authorization").toList
 
-  private def refuse(error: AuthError, detail: String): IO[AuthError, Nothing] =
-    events.failed(error, detail) *> ZIO.fail(error)
+  private def refuse(authError: AuthError, detail: String): IO[AuthError, Nothing] =
+    events.failed(authError, detail) *> ZIO.fail(authError)
 
   /**
-    * The shared challenge for `error`, as a zio-http response.
+    * The shared challenge for `authError`, as a zio-http response.
     */
-  private def challenge(error: AuthError): Response = {
-    val rendered = AuthChallenge.of(error, realm, dpop.map(_.advertisedAlgorithms))
+  private def challenge(authError: AuthError): Response = {
+    val rendered = AuthChallenge.of(authError, realm, dpop.map(_.advertisedAlgorithms))
     val headers  = Headers(rendered.headers.map { case (name, value) =>
       Header.Custom(name, value)
     }*)

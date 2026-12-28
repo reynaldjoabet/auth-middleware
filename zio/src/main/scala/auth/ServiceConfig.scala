@@ -55,10 +55,10 @@ object ServiceConfig {
   val descriptor: Config[ServiceConfig] =
     deriveConfig[ServiceConfig].mapOrFail(validate).nested("app")
 
-  private def validate(settings: ServiceConfig): Either[Config.Error, ServiceConfig] =
+  private def validate(serviceConfig: ServiceConfig): Either[Config.Error, ServiceConfig] =
     Either.cond(
-      settings.store.backend != StoreBackend.Postgres || settings.db.password.nonEmpty,
-      settings,
+      serviceConfig.store.backend != StoreBackend.Postgres || serviceConfig.db.password.nonEmpty,
+      serviceConfig,
       Config.Error.InvalidData(message = "db.password is required when store.backend is postgres")
     )
 
@@ -257,22 +257,22 @@ object AuthSettings {
 
   // Trusting the header from every peer would let anyone who reaches the service
   // directly present the certificate of a stolen token.
-  private def proxiesNamed(settings: AuthSettings): Either[String, Unit] =
+  private def proxiesNamed(authSettings: AuthSettings): Either[String, Unit] =
     Either.cond(
-      settings.mtlsForwardedCertHeader.isEmpty || settings.mtlsTrustedProxies.nonEmpty,
+      authSettings.mtlsForwardedCertHeader.isEmpty || authSettings.mtlsTrustedProxies.nonEmpty,
       (),
       "mtls-forwarded-cert-header is set but mtls-trusted-proxies is empty: " +
         "name the proxies that set the header"
     )
 
-  private def validate(settings: AuthSettings): Either[Config.Error, AuthSettings] =
+  private def validate(authSettings: AuthSettings): Either[Config.Error, AuthSettings] =
     (for {
-      _ <- proxiesNamed(settings)
-      _ <- settings.introspection
-             .server(settings.issuer)
+      _ <- proxiesNamed(authSettings)
+      _ <- authSettings.introspection
+             .server(authSettings.issuer)
              .left
              .map(missing => s"introspection.$missing is required when introspection is enabled")
-    } yield settings).left.map(message => Config.Error.InvalidData(message = message))
+    } yield authSettings).left.map(message => Config.Error.InvalidData(message = message))
 
 }
 
@@ -379,22 +379,24 @@ final case class IntrospectionSettings(
     if (!enabled) Right(None)
     else
       for {
-        url    <- endpoint.toRight("endpoint")
-        id     <- clientId.toRight("client-id")
-        client <- clientAuth match {
-                    case IntrospectionClientAuth.ClientSecretBasic =>
-                      clientSecret
-                        .toRight("client-secret")
-                        .map(secret => IntrospectionClient.Secret(id, secret.stringValue))
-                    case IntrospectionClientAuth.PrivateKeyJwt =>
-                      privateKey
-                        .toRight("private-key")
-                        .map(key =>
-                          IntrospectionClient
-                            .SignedAssertion(id, PrivateKeyJwt(key.jwk, issuer.value))
-                        )
-                  }
-      } yield Some((url, client))
+        url                 <- endpoint.toRight("endpoint")
+        id                  <- clientId.toRight("client-id")
+        introspectionClient <- clientAuth match {
+                                 case IntrospectionClientAuth.ClientSecretBasic =>
+                                   clientSecret
+                                     .toRight("client-secret")
+                                     .map(secret =>
+                                       IntrospectionClient.Secret(id, secret.stringValue)
+                                     )
+                                 case IntrospectionClientAuth.PrivateKeyJwt =>
+                                   privateKey
+                                     .toRight("private-key")
+                                     .map(key =>
+                                       IntrospectionClient
+                                         .SignedAssertion(id, PrivateKeyJwt(key.jwk, issuer.value))
+                                     )
+                               }
+      } yield Some((url, introspectionClient))
 
 }
 
@@ -560,10 +562,10 @@ object KafkaInvalidationSettings {
   given DeriveConfig[KafkaInvalidationSettings] =
     DeriveConfig
       .derived[KafkaInvalidationSettings]
-      .mapOrFail(settings =>
+      .mapOrFail(kafkaInvalidationSettings =>
         Either.cond(
-          settings.freshnessCheckInterval < settings.maxStaleness,
-          settings,
+          kafkaInvalidationSettings.freshnessCheckInterval < kafkaInvalidationSettings.maxStaleness,
+          kafkaInvalidationSettings,
           Config.Error.InvalidData(message =
             "freshness-check-interval must be shorter than max-staleness, " +
               "or a healthy feed would read as stale between checks"
@@ -650,15 +652,15 @@ object RedisSettings {
 
   // Rules about more than one field, checked at load so a misconfiguration fails
   // the boot with a clear message instead of an opaque connection error later.
-  private def validate(settings: RedisSettings): Either[Config.Error, RedisSettings] =
-    settings.mode match {
-      case RedisMode.Standalone if settings.nodes.sizeIs != 1 =>
+  private def validate(redisSettings: RedisSettings): Either[Config.Error, RedisSettings] =
+    redisSettings.mode match {
+      case RedisMode.Standalone if redisSettings.nodes.sizeIs != 1 =>
         Left(
           Config.Error.InvalidData(message = "standalone mode expects exactly one node in nodes")
         )
-      case RedisMode.Cluster if settings.database != 0 =>
+      case RedisMode.Cluster if redisSettings.database != 0 =>
         Left(Config.Error.InvalidData(message = "cluster mode only supports database 0"))
-      case _ => Right(settings)
+      case _ => Right(redisSettings)
     }
 
 }

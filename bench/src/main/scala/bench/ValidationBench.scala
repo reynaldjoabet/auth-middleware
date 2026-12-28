@@ -67,16 +67,17 @@ class ValidationBench {
     jwt.sign(signer)
     token = jwt.serialize()
 
-    val keys   = new ImmutableJWKSet[SecurityContext](new JWKSet(jwk))
-    val config = AccessTokenConfig(
+    val keys                  = new ImmutableJWKSet[SecurityContext](new JWKSet(jwk))
+    val baseAccessTokenConfig = AccessTokenConfig(
       "https://as.bench",
       "https://api.bench",
       URI.create("https://as.bench/jwks")
     )
-    def build(config: AccessTokenConfig) =
-      AccessTokenValidator.withKeySource[IO](config, keys, AuthEvents.noop[IO], TokenDenylist.none[IO])
-    uncached = build(config.copy(verifiedTokenCacheMaxEntries = 0L))
-    cached = build(config)
+    def build(accessTokenConfig: AccessTokenConfig) =
+      AccessTokenValidator
+        .withKeySource[IO](accessTokenConfig, keys, AuthEvents.noop[IO], TokenDenylist.none[IO])
+    uncached = build(baseAccessTokenConfig.copy(verifiedTokenCacheMaxEntries = 0L))
+    cached = build(baseAccessTokenConfig)
   }
 
   @Benchmark

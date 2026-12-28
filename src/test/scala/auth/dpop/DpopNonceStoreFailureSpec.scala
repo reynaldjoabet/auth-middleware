@@ -32,8 +32,8 @@ class DpopNonceStoreFailureSpec extends DpopBaseSuite {
     def consume(presented: String): IO[Boolean] = IO.pure(true)
   }
 
-  private def withStore(store: DpopNonceStore[IO]) =
-    app(dpopNonceValidator = Some(DpopNonceValidator.fromStore(store)))
+  private def withStore(dpopNonceStore: DpopNonceStore[IO]) =
+    app(dpopNonceValidator = Some(DpopNonceValidator.fromStore(dpopNonceStore)))
 
   test("an unreachable store fails a proof that carries a nonce with 503") {
     val token = sign(dpopBoundClaims())

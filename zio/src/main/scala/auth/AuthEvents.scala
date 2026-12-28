@@ -18,11 +18,13 @@ final class AuthEvents(
 
   def succeeded(context: AuthContext): UIO[Unit] =
     telemetry.decided("success") *>
-      whenDebug(ZIO.logDebug("Authentication succeeded") @@ LogContext.details("context" -> context))
+      whenDebug(
+        ZIO.logDebug("Authentication succeeded") @@ LogContext.details("context" -> context)
+      )
 
-  def failed(error: AuthError, detail: String): UIO[Unit] = {
-    val outcome = outcomeCode(error)
-    telemetry.decided(outcome) *> (error match {
+  def failed(authError: AuthError, detail: String): UIO[Unit] = {
+    val outcome = outcomeCode(authError)
+    telemetry.decided(outcome) *> (authError match {
       case AuthError.ValidationUnavailable =>
         limited(errors)(suppressed =>
           ZIO.logError("Token validation unavailable") @@
@@ -42,10 +44,13 @@ final class AuthEvents(
     * A challenge such as `use_dpop_nonce`: routine, so at DEBUG, and only its stable code, because
     * the error itself carries the nonce.
     */
-  def challenged(error: AuthError, detail: String): UIO[Unit] = {
-    val outcome = outcomeCode(error)
+  def challenged(authError: AuthError, detail: String): UIO[Unit] = {
+    val outcome = outcomeCode(authError)
     telemetry.challenged(outcome) *> whenDebug(
-      ZIO.logDebug("Challenge issued") @@ LogContext.details("outcome" -> outcome, "detail" -> detail)
+      ZIO.logDebug("Challenge issued") @@ LogContext.details(
+        "outcome" -> outcome,
+        "detail"  -> detail
+      )
     )
   }
 

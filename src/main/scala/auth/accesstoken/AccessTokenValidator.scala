@@ -29,19 +29,19 @@ object AccessTokenValidator {
 
   /**
     * Production wiring for access token validation: verification keys are fetched from
-    * `config.jwksUri` and cached, with rate limiting, retries and outage tolerance, so key rotation
-    * at the authorization server is picked up automatically and transient JWKS outages do not take
-    * the API down.
+    * `accessTokenConfig.jwksUri` and cached, with rate limiting, retries and outage tolerance, so
+    * key rotation at the authorization server is picked up automatically and transient JWKS outages
+    * do not take the API down.
     *
     * This validator is specifically for OAuth 2.0 access tokens (RFC 9068): it enforces required
     * claims (sub, exp, iat, client_id, jti), verifies issuer and audience, and supports optional
     * revocation checks via denylist and RFC 7662 introspection.
     *
-    * @param config
+    * @param accessTokenConfig
     *   access token configuration (issuer, audience, JWKS URI, required claims)
     * @param events
     *   event sink for auth success/failure and diagnostics
-    * @param denylist
+    * @param tokenDenylist
     *   distributed revocation store (e.g. Redis); prevents use of revoked tokens
     * @param introspection
     *   optional RFC 7662 revocation check against the authorization server — the Redis-free
@@ -54,7 +54,7 @@ object AccessTokenValidator {
     *   including Nimbus's own JWKS cache lifecycle, which is otherwise entirely opaque. Defaults to
     *   [[AuthTelemetry.noop]].
     *
-    * When `config.revocationCacheTtl` is positive the denylist is fronted by
+    * When `accessTokenConfig.revocationCacheTtl` is positive the denylist is fronted by
     * [[TokenDenylist.cached]]; the telemetry sits beneath the cache, so the denylist metrics count
     * real store round trips only.
     *
@@ -65,18 +65,18 @@ object AccessTokenValidator {
     * refresh thread is stopped when the `Resource` is released.
     */
   def default[F[_]: Sync](
-      config: AccessTokenConfig,
+      accessTokenConfig: AccessTokenConfig,
       events: AuthEvents[F],
-      denylist: TokenDenylist[F],
+      tokenDenylist: TokenDenylist[F],
       introspection: Option[TokenIntrospection[F]] = None,
       telemetry: AuthTelemetry[F] = AuthTelemetry.noop[F]
   ): Resource[F, AccessTokenValidator[F]] =
     Resource
       .make(Sync[F].delay {
         TokenVerification.keySource(
-          config,
+          accessTokenConfig,
           retriever = Some(
-            telemetry.instrumentJwksRetriever(TokenVerification.retrieverFor(config))
+            telemetry.instrumentJwksRetriever(TokenVerification.retrieverFor(accessTokenConfig))
           ),
           cacheListener = telemetry.jwksCacheListener[SecurityContext],
           retryListener = telemetry.jwksRetryListener[SecurityContext],
@@ -86,18 +86,21 @@ object AccessTokenValidator {
         case closeable: java.io.Closeable => Sync[F].blocking(closeable.close())
         case _                            => Sync[F].unit
       }
-      .evalTap(keySource => Sync[F].blocking(TokenVerification.requireKeys(config, keySource)))
+      .evalTap(keySource =>
+        Sync[F].blocking(TokenVerification.requireKeys(accessTokenConfig, keySource))
+      )
       .evalMap { keySource =>
-        val instrumented = telemetry.instrumentDenylist(denylist)
+        val instrumented = telemetry.instrumentDenylist(tokenDenylist)
         val revocation   =
-          if (config.revocationCacheTtl > scala.concurrent.duration.Duration.Zero)
+          if (accessTokenConfig.revocationCacheTtl > scala.concurrent.duration.Duration.Zero)
             TokenDenylist.cached(
               instrumented,
-              config.revocationCacheTtl,
-              config.revocationCacheMaxEntries
+              accessTokenConfig.revocationCacheTtl,
+              accessTokenConfig.revocationCacheMaxEntries
             )
           else instrumented.pure[F]
-        revocation.map(d => build(config, keySource, events, d, introspection, telemetry))
+        revocation
+          .map(d => build(accessTokenConfig, keySource, events, d, introspection, telemetry))
       }
 
   /**
@@ -107,13 +110,13 @@ object AccessTokenValidator {
     * Validates access tokens using the provided key source (instead of fetching from a remote JWKS
     * URI). Useful for testing, key distribution via configuration, or air-gapped deployments.
     *
-    * @param config
+    * @param accessTokenConfig
     *   access token configuration
     * @param keySource
     *   explicit JWK source (not fetched remotely)
     * @param events
     *   event sink for diagnostics
-    * @param denylist
+    * @param tokenDenylist
     *   revocation store
     * @param introspection
     *   optional RFC 7662 introspection
@@ -121,41 +124,41 @@ object AccessTokenValidator {
     *   instrumentation for the validator and its revocation dependencies; the key source is
     *   caller-supplied here, so nothing instruments it
     *
-    * `config.revocationCacheTtl` is not applied here; wrap `denylist` in [[TokenDenylist.cached]]
-    * yourself if wanted.
+    * `accessTokenConfig.revocationCacheTtl` is not applied here; wrap `tokenDenylist` in
+    * [[TokenDenylist.cached]] yourself if wanted.
     */
   def withKeySource[F[_]: Sync](
-      config: AccessTokenConfig,
+      accessTokenConfig: AccessTokenConfig,
       keySource: JWKSource[SecurityContext],
       events: AuthEvents[F],
-      denylist: TokenDenylist[F],
+      tokenDenylist: TokenDenylist[F],
       introspection: Option[TokenIntrospection[F]] = None,
       telemetry: AuthTelemetry[F] = AuthTelemetry.noop[F]
   ): AccessTokenValidator[F] =
     build(
-      config,
+      accessTokenConfig,
       keySource,
       events,
-      telemetry.instrumentDenylist(denylist),
+      telemetry.instrumentDenylist(tokenDenylist),
       introspection,
       telemetry
     )
 
-  // `denylist` arrives already instrumented (and possibly cached).
+  // `tokenDenylist` arrives already instrumented (and possibly cached).
   private def build[F[_]: Sync](
-      config: AccessTokenConfig,
+      accessTokenConfig: AccessTokenConfig,
       keySource: JWKSource[SecurityContext],
       events: AuthEvents[F],
-      denylist: TokenDenylist[F],
+      tokenDenylist: TokenDenylist[F],
       introspection: Option[TokenIntrospection[F]],
       telemetry: AuthTelemetry[F]
   ): AccessTokenValidator[F] =
     telemetry.instrumentValidator(
       new Impl[F](
-        config,
+        accessTokenConfig,
         keySource,
         events,
-        denylist,
+        tokenDenylist,
         introspection.map(telemetry.instrumentIntrospection),
         telemetry.verifiedTokenCacheStats
       )
@@ -226,7 +229,7 @@ object AccessTokenValidator {
             }
         }
 
-    // `jti` presence is governed solely by `config.requiredClaims` (Nimbus rejects
+    // `jti` presence is governed solely by `accessTokenConfig.requiredClaims` (Nimbus rejects
     // a missing required claim before we get here). A token reaching this point
     // with no `jti` therefore has `jti` deliberately optional, so there is nothing
     // to look up — keep `"jti"` in requiredClaims (the default does) so tokens
@@ -295,10 +298,10 @@ object AccessTokenValidator {
       events.authSucceeded(context).as(context.asRight)
 
     private def reject(
-        error: AuthError,
+        authError: AuthError,
         detail: String
     ): F[Either[AuthError, AuthContext]] =
-      events.authFailed(error, Option(detail).getOrElse("")).as(error.asLeft)
+      events.authFailed(authError, Option(detail).getOrElse("")).as(authError.asLeft)
 
   }
 

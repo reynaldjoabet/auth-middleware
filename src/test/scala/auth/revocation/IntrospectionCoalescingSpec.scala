@@ -34,12 +34,12 @@ class IntrospectionCoalescingSpec extends CatsEffectSuite {
 
   test("concurrent misses for one token share a single introspection call") {
     for {
-      calls         <- Ref.of[IO, Int](0)
-      introspection <- TokenIntrospection.http4s[IO](config, slowAs(calls, active))
-      results       <- List.fill(50)("the-token").parTraverse(introspection.check)
-      n             <- calls.get
+      calls                <- Ref.of[IO, Int](0)
+      introspection        <- TokenIntrospection.http4s[IO](config, slowAs(calls, active))
+      introspectionResults <- List.fill(50)("the-token").parTraverse(introspection.check)
+      n                    <- calls.get
     } yield {
-      assert(results.forall(_ == Result.Active), results)
+      assert(introspectionResults.forall(_ == Result.Active), introspectionResults)
       assertEquals(n, 1)
     }
   }

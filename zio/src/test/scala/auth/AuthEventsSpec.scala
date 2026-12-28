@@ -41,10 +41,10 @@ object AuthEventsSpec extends ZIOSpecDefault {
       )
     },
     test("rejections over the limit are not logged, and don't use up the limit of errors") {
-      val events = new AuthEvents(maxLinesPerSecond = 2)
+      val authEvents = new AuthEvents(maxLinesPerSecond = 2)
       lines(
-        events.failed(AuthError.MissingToken, "none").repeatN(9) *>
-          events.failed(AuthError.ValidationUnavailable, "stalled")
+        authEvents.failed(AuthError.MissingToken, "none").repeatN(9) *>
+          authEvents.failed(AuthError.ValidationUnavailable, "stalled")
       ).map(logged =>
         assertTrue(
           logged.count(_.logLevel == LogLevel.Info) == 2,

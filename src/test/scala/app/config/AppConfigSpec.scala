@@ -100,50 +100,50 @@ class AppConfigSpec extends FunSuite {
     """introspection { enabled = false, cache-ttl = 10 seconds, request-timeout = 2 seconds, client-auth = client-secret-basic, jwt-response = false }"""
 
   test("full config loads; nonce key decodes; disabled introspection is None") {
-    val config = load(s"$dpopOn\n$introspectionOff")
-    val _      = config.auth.toAccessTokenConfig // AccessTokenConfig.require holds
-    assert(config.auth.dpop.enabled)
-    assert(config.auth.dpop.nonce.decodedKey.isDefined)
-    assertEquals(config.auth.dpop.nonce.decodedPreviousKeys, Nil)
-    assertEquals(config.auth.introspectionConfig, None)
-    assertEquals(config.store.backend, StoreBackend.Postgres)
-    assertEquals(config.revocation.kafka.properties.keySet, Set("security.protocol"))
+    val appConfig = load(s"$dpopOn\n$introspectionOff")
+    val _         = appConfig.auth.toAccessTokenConfig // AccessTokenConfig.require holds
+    assert(appConfig.auth.dpop.enabled)
+    assert(appConfig.auth.dpop.nonce.decodedKey.isDefined)
+    assertEquals(appConfig.auth.dpop.nonce.decodedPreviousKeys, Nil)
+    assertEquals(appConfig.auth.introspectionConfig, None)
+    assertEquals(appConfig.store.backend, StoreBackend.Postgres)
+    assertEquals(appConfig.revocation.kafka.properties.keySet, Set("security.protocol"))
   }
 
   test(
     "absent nonce key is allowed (ephemeral fallback is a wiring decision)"
   ) {
-    val config = load(
+    val appConfig = load(
       s"""dpop { enabled = true, nonce { enabled = true, mode = stateless, previous-keys = [], lifetime = 5 minutes } }
          $introspectionOff"""
     )
-    assertEquals(config.auth.dpop.nonce.decodedKey, None)
+    assertEquals(appConfig.auth.dpop.nonce.decodedKey, None)
   }
 
   test("a nonce key of invalid length fails the boot-time conversion") {
     val shortKey =
       java.util.Base64.getEncoder.encodeToString(new Array[Byte](7))
-    val config = load(
+    val appConfig = load(
       s"""dpop { enabled = true, nonce { enabled = true, mode = stateless, key = "$shortKey", previous-keys = [], lifetime = 5 minutes } }
          $introspectionOff"""
     )
-    intercept[IllegalArgumentException](config.auth.dpop.nonce.decodedKey)
+    intercept[IllegalArgumentException](appConfig.auth.dpop.nonce.decodedKey)
   }
 
   test(
     "enabled introspection without an endpoint fails the boot-time conversion"
   ) {
-    val config = load(
+    val appConfig = load(
       s"""$dpopOn
          introspection { enabled = true, cache-ttl = 10 seconds, request-timeout = 2 seconds, client-auth = client-secret-basic, jwt-response = false }"""
     )
     intercept[IllegalArgumentException](
-      config.auth.introspectionConfig
+      appConfig.auth.introspectionConfig
     )
   }
 
   test("complete introspection settings convert with https enforced") {
-    val config = load(
+    val appConfig = load(
       s"""$dpopOn
          introspection {
            enabled = true
@@ -154,9 +154,9 @@ class AppConfigSpec extends FunSuite {
            request-timeout = 2 seconds, client-auth = client-secret-basic, jwt-response = false
          }"""
     )
-    val introspection = config.auth.introspectionConfig
-    assert(introspection.isDefined)
-    assertEquals(introspection.get.clientId, "rs-client")
+    val introspectionConfig = appConfig.auth.introspectionConfig
+    assert(introspectionConfig.isDefined)
+    assertEquals(introspectionConfig.get.clientId, "rs-client")
   }
 
   test("a forwarded client-certificate header without trusted proxies fails the boot") {
@@ -169,11 +169,11 @@ class AppConfigSpec extends FunSuite {
   }
 
   test("with trusted proxies the header is accepted; a malformed block fails the boot") {
-    val config = load(s"""$dpopOn
+    val appConfig = load(s"""$dpopOn
                        $introspectionOff
                        mtls-forwarded-cert-header = "X-Forwarded-Client-Cert"
                        mtls-trusted-proxies = "10.0.0.0/8, fd00::/8"""")
-    assertEquals(config.auth.trustedProxies.size, 2)
+    assertEquals(appConfig.auth.trustedProxies.size, 2)
     intercept[Throwable](load(s"""$dpopOn
                                  $introspectionOff
                                  mtls-trusted-proxies = "10.0.0.0/33""""))

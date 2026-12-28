@@ -24,11 +24,11 @@ class ConformanceSpec extends FunSuite {
   import TestTokens.*
 
   private def app(testCase: Conformance.Case): Resource[IO, HttpApp[IO]] = {
-    val denylist = new TokenDenylist[IO] {
+    val tokenDenylist = new TokenDenylist[IO] {
       def isRevoked(tokenId: String): IO[Boolean] =
         IO(Conformance.isRevoked(testCase.denylist, tokenId)).flatMap(IO.fromEither)
     }
-    val nonces = new DpopNonceValidator[IO] {
+    val dpopNonceValidator = new DpopNonceValidator[IO] {
       def createNonce: IO[DpopNonce]                                          = IO.realTimeInstant.map(Conformance.nonces.create)
       def validateNonce(presented: Option[String]): IO[NonceValidationResult] =
         IO.realTimeInstant.map(Conformance.nonces.check(presented, _))
@@ -40,14 +40,14 @@ class ConformanceSpec extends FunSuite {
       .default[IO](
         DpopConfig(),
         AuthEvents.noop[IO],
-        dpopNonceValidator = Option.when(testCase.setup.nonces)(nonces),
+        dpopNonceValidator = Option.when(testCase.setup.nonces)(dpopNonceValidator),
         jtiStore = Option.when(testCase.spentProofs == Conformance.SpentProofs.Down)(unavailable)
       )
       .map { verifier =>
         AccessTokenAuth
           .middleware[IO](
             AccessTokenValidator
-              .withKeySource[IO](config, keySource, AuthEvents.noop[IO], denylist),
+              .withKeySource[IO](config, keySource, AuthEvents.noop[IO], tokenDenylist),
             AuthEvents.noop[IO],
             realm = Conformance.Realm,
             senderConstraint = testCase.setup.policy,

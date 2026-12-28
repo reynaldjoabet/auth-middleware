@@ -47,13 +47,15 @@ object Main extends ZIOAppDefault {
 
   def run: ZIO[Any, Throwable, Unit] =
     ZIO
-      .serviceWithZIO[ServiceConfig] { config =>
+      .serviceWithZIO[ServiceConfig] { serviceConfig =>
         ZIO.succeed {
-          Logging.configure(config.logLevel)
+          Logging.configure(serviceConfig.logLevel)
           shutdownLimit.set(
-            Duration.fromScala(config.http.drainDelay + config.http.shutdownTimeout) + CleanupTime
+            Duration.fromScala(
+              serviceConfig.http.drainDelay + serviceConfig.http.shutdownTimeout
+            ) + CleanupTime
           )
-        } *> ZIO.scoped(serve(config))
+        } *> ZIO.scoped(serve(serviceConfig))
       }
       .provide(ServiceConfig.layer)
 
@@ -90,8 +92,8 @@ object Main extends ZIOAppDefault {
                   "http.server.shed",
                   description = Some("Requests rejected 503 by load shedding")
                 )
-      stores <- SharedStores.scoped(serviceConfig)
-      feed   <- ZIO.when(serviceConfig.revocation.kafka.enabled)(
+      sharedStores <- SharedStores.scoped(serviceConfig)
+      feed         <- ZIO.when(serviceConfig.revocation.kafka.enabled)(
                 KafkaInvalidations.scoped(serviceConfig.revocation.kafka)
               )
       tokens     = serviceConfig.auth.toAccessTokenConfig
@@ -102,34 +104,35 @@ object Main extends ZIOAppDefault {
                    }
       _ <- ZIO.attemptBlocking(TokenVerification.requireKeys(tokens, keySource))
       // The feed's answers come from memory: a cache would only delay revocations.
-      denylist = feed.getOrElse {
-                   // Beneath the cache, so the metrics count real lookups only.
-                   val store = telemetry.denylist(stores.denylist)
-                   if (tokens.revocationCacheTtl.length > 0)
-                     TokenDenylist.cached(
-                       store,
-                       tokens.revocationCacheTtl,
-                       tokens.revocationCacheMaxEntries
-                     )
-                   else store
-                 }
-      events       = new AuthEvents(telemetry)
-      dpop        <- dpopVerifier(serviceConfig, stores, events)
-      certificates = serviceConfig.auth.mtlsForwardedCertHeader.map(
-                       ClientCertificates.fromForwardedHeader(serviceConfig.auth.mtlsTrustedProxies, _)
-                     )
-      introspection <- tokenIntrospection(serviceConfig.auth, keySource)
-      validator      = new AccessTokenValidator(
-                    tokens,
-                    keySource,
-                    denylist,
-                    events,
-                    introspection,
-                    telemetry
-                  )
+      tokenDenylist = feed.getOrElse {
+                        // Beneath the cache, so the metrics count real lookups only.
+                        val measuredTokenDenylist = telemetry.denylist(sharedStores.denylist)
+                        if (tokens.revocationCacheTtl.length > 0)
+                          TokenDenylist.cached(
+                            measuredTokenDenylist,
+                            tokens.revocationCacheTtl,
+                            tokens.revocationCacheMaxEntries
+                          )
+                        else measuredTokenDenylist
+                      }
+      authEvents   = new AuthEvents(telemetry)
+      dpop        <- dpopVerifier(serviceConfig, sharedStores, authEvents)
+      certificates =
+        serviceConfig.auth.mtlsForwardedCertHeader.map(
+          ClientCertificates.fromForwardedHeader(serviceConfig.auth.mtlsTrustedProxies, _)
+        )
+      configuredTokenIntrospection <- tokenIntrospection(serviceConfig.auth, keySource)
+      accessTokenValidator          = new AccessTokenValidator(
+                               tokens,
+                               keySource,
+                               tokenDenylist,
+                               authEvents,
+                               configuredTokenIntrospection,
+                               telemetry
+                             )
       authentication = new AccessTokenAuth(
-                         validator,
-                         events,
+                         accessTokenValidator,
+                         authEvents,
                          dpop = dpop,
                          certificates = certificates
                        )
@@ -139,8 +142,9 @@ object Main extends ZIOAppDefault {
           .idleTimeout(Duration.fromScala(serviceConfig.http.idleTimeout))
           .gracefulShutdownTimeout(Duration.fromScala(serviceConfig.http.shutdownTimeout))
           .avoidContextSwitching(sys.props.get("auth.zio.avoidContextSwitching").contains("true"))
-      _ <- ZIO.logInfo("ZIO server starting") @@
-             LogContext.details("host" -> serviceConfig.http.host, "port" -> serviceConfig.http.port)
+      _ <-
+        ZIO.logInfo("ZIO server starting") @@
+          LogContext.details("host" -> serviceConfig.http.host, "port" -> serviceConfig.http.port)
       _ <- ReadinessDrain
              .serve(Duration.fromScala(serviceConfig.http.drainDelay))(draining =>
                HttpApi.routes(
@@ -161,7 +165,7 @@ object Main extends ZIOAppDefault {
   ): ZIO[Scope, Throwable, Option[TokenIntrospection]] =
     for {
       server <- ZIO.fromEither(auth.introspection.server(auth.issuer)).mapError(new Exception(_))
-      made   <- ZIO.foreach(server) { (endpoint, client) =>
+      made   <- ZIO.foreach(server) { (endpoint, introspectionClient) =>
                 val signedAnswers = Option.when(auth.introspection.jwtResponse)(
                   JwtIntrospectionResponse(auth.issuer.value, Set(auth.audience), keySource)
                 )
@@ -175,7 +179,7 @@ object Main extends ZIOAppDefault {
                                maxResponseBytes = 64 * 1024
                              ),
                              url,
-                             new IntrospectionExchange(client, signedAnswers),
+                             new IntrospectionExchange(introspectionClient, signedAnswers),
                              auth.introspection.cacheTtl
                            )
                 } yield asked
@@ -186,34 +190,38 @@ object Main extends ZIOAppDefault {
   // store keeps the used proofs, or it keeps single-use nonces and a proof can't
   // be repeated without one.
   private def dpopVerifier(
-      config: ServiceConfig,
-      stores: SharedStores,
-      events: AuthEvents
+      serviceConfig: ServiceConfig,
+      sharedStores: SharedStores,
+      authEvents: AuthEvents
   ): UIO[Option[DpopVerifier]] = {
-    val nonce       = config.auth.dpop.nonce
-    val sharedNonce = nonce.enabled && nonce.mode == DpopNonceMode.Redis
-    val spentProofs =
+    val dpopNonceSettings = serviceConfig.auth.dpop.nonce
+    val sharedNonce       = dpopNonceSettings.enabled && dpopNonceSettings.mode == DpopNonceMode.Redis
+    val spentProofs       =
       if (sharedNonce) DpopJtiStore.inMemory
-      else ZIO.succeed(stores.jtis)
+      else ZIO.succeed(sharedStores.jtis)
     val nonces =
-      if (!nonce.enabled) ZIO.none
+      if (!dpopNonceSettings.enabled) ZIO.none
       else if (sharedNonce)
-        ZIO.some(DpopNonceValidator.fromStore(stores.nonces(nonce.lifetime)))
+        ZIO.some(DpopNonceValidator.fromStore(sharedStores.nonces(dpopNonceSettings.lifetime)))
       else
-        nonceKey(nonce).map(key =>
+        nonceKey(dpopNonceSettings).map(key =>
           Some(
             DpopNonceValidator.stateless(
-              new StatelessNonces(key, nonce.previousKeys.map(_.secretKey), nonce.lifetime)
+              new StatelessNonces(
+                key,
+                dpopNonceSettings.previousKeys.map(_.secretKey),
+                dpopNonceSettings.lifetime
+              )
             )
           )
         )
-    ZIO.when(config.auth.dpop.enabled)(
-      spentProofs.zip(nonces).flatMap(DpopVerifier.make(DpopConfig(), _, _, events))
+    ZIO.when(serviceConfig.auth.dpop.enabled)(
+      spentProofs.zip(nonces).flatMap(DpopVerifier.make(DpopConfig(), _, _, authEvents))
     )
   }
 
-  private def nonceKey(settings: DpopNonceSettings): UIO[SecretKey] =
-    settings.key match {
+  private def nonceKey(dpopNonceSettings: DpopNonceSettings): UIO[SecretKey] =
+    dpopNonceSettings.key match {
       case Some(key) => ZIO.succeed(key.secretKey)
       case None      =>
         ZIO.logWarning(

@@ -60,7 +60,7 @@ object AccessTokenAuth {
     *   enables mTLS certificate-bound token checks when set
     */
   def middleware[F[_]: MonadThrow](
-      validator: AccessTokenValidator[F],
+      accessTokenValidator: AccessTokenValidator[F],
       events: AuthEvents[F],
       realm: String = "api",
       senderConstraint: SenderConstraintPolicy = SenderConstraintPolicy.EnforceWhenBound,
@@ -71,8 +71,8 @@ object AccessTokenAuth {
     val dpopAlgs: Option[String] =
       dpopVerifier.map(_.algorithms.toSeq.map(_.getName).sorted.mkString(" "))
 
-    def fail(error: AuthError, detail: String): F[Either[AuthError, Unit]] =
-      events.authFailed(error, detail).as(error.asLeft)
+    def fail(authError: AuthError, detail: String): F[Either[AuthError, Unit]] =
+      events.authFailed(authError, detail).as(authError.asLeft)
 
     val pass: F[Either[AuthError, Unit]] = ().asRight[AuthError].pure[F]
 
@@ -80,11 +80,11 @@ object AccessTokenAuth {
     // service; this runs it.
     def senderConstraintCheck(
         req: Request[F],
-        scheme: TokenScheme,
+        tokenScheme: TokenScheme,
         token: String,
         context: AuthContext
     ): F[Either[AuthError, Unit]] =
-      SenderConstraint.of(context, scheme, senderConstraint) match {
+      SenderConstraint.of(context, tokenScheme, senderConstraint) match {
         case SenderConstraint.Accepted               => pass
         case SenderConstraint.Refused(error, detail) => fail(error, detail)
         case SenderConstraint.Proof(jkt)             =>
@@ -104,7 +104,7 @@ object AccessTokenAuth {
 
     // Named for the http4s `AuthMiddleware` contract, and accurate in the
     // security-literature sense: every step here is *authentication*, not
-    // authorization. `validator.validate` is data-origin authentication of the
+    // authorization. `accessTokenValidator.validate` is data-origin authentication of the
     // token (the credential is genuine, unmodified, from the trusted issuer,
     // for us); `senderConstraintCheck` is entity authentication of the sender
     // (proof of possession of the bound key/certificate). The result is a
@@ -121,7 +121,7 @@ object AccessTokenAuth {
               .as(err.asLeft)
           case Right((scheme, token)) =>
             (for {
-              context <- EitherT(validator.validate(token))
+              context <- EitherT(accessTokenValidator.validate(token))
               _       <- EitherT(senderConstraintCheck(req, scheme, token, context))
             } yield context).value
         }
@@ -343,7 +343,7 @@ object AccessTokenAuth {
     *
     * An M2M token has no `acr` (RFC 9068 §2.2.1), so this also implies a user.
     */
-  def requireAcr[F[_]: Monad](first: Acr, rest: Acr*)(
+  def requireAcr[F[_]: Monad](firstAcr: Acr, otherAcrs: Acr*)(
       routes: AuthedRoutes[AuthContext, F],
       realm: String = "api"
   ): AuthedRoutes[AuthContext, F] = {
@@ -351,7 +351,7 @@ object AccessTokenAuth {
     // preference") and dedup. `acr` is a single Option, so the predicate runs
     // at most once per request over a handful of values — a plain Seq.contains
     // is fine, no Set needed.
-    val requiredAcrValues = (first +: rest).distinct
+    val requiredAcrValues = (firstAcr +: otherAcrs).distinct
     Kleisli { req =>
       if (req.context.acr.exists(requiredAcrValues.contains)) routes(req)
       else
@@ -428,16 +428,17 @@ object AccessTokenAuth {
     )
 
   private[auth] def errorResponse[F[_]](
-      error: AuthError,
+      authError: AuthError,
       realm: String,
       dpopAlgs: Option[String]
   ): Response[F] = {
-    val challenge = AuthChallenge.of(error, realm, dpopAlgs)
-    val base      = Response[F](Status.fromInt(challenge.status).getOrElse(Status.InternalServerError))
-      .putHeaders(challenge.headers.map { case (name, value) =>
-        Header.Raw(CIString(name), value)
-      }*)
-    challenge.jsonBody.fold(base) { json =>
+    val authChallenge = AuthChallenge.of(authError, realm, dpopAlgs)
+    val base          =
+      Response[F](Status.fromInt(authChallenge.status).getOrElse(Status.InternalServerError))
+        .putHeaders(authChallenge.headers.map { case (name, value) =>
+          Header.Raw(CIString(name), value)
+        }*)
+    authChallenge.jsonBody.fold(base) { json =>
       base.withEntity(json).withContentType(`Content-Type`(MediaType.application.json))
     }
   }

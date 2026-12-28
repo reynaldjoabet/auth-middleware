@@ -97,14 +97,14 @@ object DpopVerifier {
     *   `Some` injects a shared store for multi-node deployments.
     */
   def default[F[_]: Sync](
-      config: DpopConfig,
+      dpopConfig: DpopConfig,
       events: AuthEvents[F],
       dpopNonceValidator: Option[DpopNonceValidator[F]] = None,
       jtiStore: Option[DpopJtiStore[F]] = None
   ): Resource[F, DpopVerifier[F]] =
     Resource.eval(
       (
-        Sync[F].delay(new DpopProofs(config)),
+        Sync[F].delay(new DpopProofs(dpopConfig)),
         jtiStore.fold(DpopJtiStore.inMemory[F])(Sync[F].pure)
       ).mapN(new Impl[F](_, _, dpopNonceValidator, events))
     )
@@ -119,8 +119,8 @@ object DpopVerifier {
     val algorithms: Set[JWSAlgorithm] = proofs.algorithms
 
     def nextNonce(req: Request[F]): F[Option[DpopNonce]] =
-      dpopNonceValidator.flatTraverse(validator =>
-        parse(req).flatMap(proof => validator.nextNonce(proof.toOption.flatMap(_.nonce)))
+      dpopNonceValidator.flatTraverse(dpopNonceValidator =>
+        parse(req).flatMap(proof => dpopNonceValidator.nextNonce(proof.toOption.flatMap(_.nonce)))
       )
 
     private def parse(req: Request[F]): F[Either[(AuthError, String), DpopProof]] =
@@ -135,15 +135,15 @@ object DpopVerifier {
         case Left((error, detail)) => fail(error, detail)
         case Right(proof)          =>
           dpopNonceValidator match {
-            case None            => verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, None)
-            case Some(validator) =>
+            case None                     => verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, None)
+            case Some(dpopNonceValidator) =>
               // A nonce store we cannot reach proves nothing: fail closed
               // with 503, as for every other auth dependency.
-              validator.validateNonce(proof.nonce).attempt.flatMap {
-                case Left(e)       => nonceStoreUnavailable(e)
-                case Right(result) =>
-                  proofs.nonceOutcome(proof.nonce, result) match {
-                    case Left(detail) => challenge(validator, detail)
+              dpopNonceValidator.validateNonce(proof.nonce).attempt.flatMap {
+                case Left(e)                      => nonceStoreUnavailable(e)
+                case Right(nonceValidationResult) =>
+                  proofs.nonceOutcome(proof.nonce, nonceValidationResult) match {
+                    case Left(detail) => challenge(dpopNonceValidator, detail)
                     case Right(nonce) =>
                       verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, Some(nonce))
                   }
@@ -200,10 +200,10 @@ object DpopVerifier {
     // Reported via `challengeIssued`, not `authFailed` — a challenge is routine
     // protocol flow, not a denial.
     private def challenge(
-        validator: DpopNonceValidator[F],
+        dpopNonceValidator: DpopNonceValidator[F],
         detail: String
     ): F[Either[AuthError, Unit]] =
-      validator.createNonce.attempt.flatMap {
+      dpopNonceValidator.createNonce.attempt.flatMap {
         case Right(nonce) =>
           val err = AuthError.UseDpopNonce(nonce)
           events.challengeIssued(err, detail).as(err.asLeft)
@@ -213,8 +213,8 @@ object DpopVerifier {
     private def nonceStoreUnavailable(error: Throwable): F[Either[AuthError, Unit]] =
       fail(AuthError.ValidationUnavailable, s"DPoP nonce store unavailable: ${error.getMessage}")
 
-    private def fail(error: AuthError, detail: String): F[Either[AuthError, Unit]] =
-      events.authFailed(error, detail).as(error.asLeft)
+    private def fail(authError: AuthError, detail: String): F[Either[AuthError, Unit]] =
+      events.authFailed(authError, detail).as(authError.asLeft)
 
   }
 

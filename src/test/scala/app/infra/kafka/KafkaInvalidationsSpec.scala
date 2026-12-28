@@ -52,9 +52,11 @@ class KafkaInvalidationsSpec extends CatsEffectSuite {
   private def publisher(topic: String) =
     InvalidationPublisher.resource[IO](bootstrap.getOrElse(""), topic)
 
-  private def awaitReady(store: InvalidationStore[IO]): IO[Unit] =
-    store.ready
-      .flatMap(ready => if (ready) IO.unit else IO.sleep(100.millis) *> awaitReady(store))
+  private def awaitReady(invalidationStore: InvalidationStore[IO]): IO[Unit] =
+    invalidationStore.ready
+      .flatMap(ready =>
+        if (ready) IO.unit else IO.sleep(100.millis) *> awaitReady(invalidationStore)
+      )
       .timeoutTo(30.seconds, IO.raiseError(new AssertionError("store never caught up")))
 
   private def eventually(check: IO[Boolean], what: String): IO[Unit] =
@@ -71,9 +73,12 @@ class KafkaInvalidationsSpec extends CatsEffectSuite {
         _     <- jtis.traverse_(jti => publish.publish(TokenInvalidation.Token(jti, later)))
         _     <- publish.publish(TokenInvalidation.Subject("u-7", Instant.now(), Some("roles-changed")))
         found <-
-          KafkaInvalidations.resource[IO](settings(topic)).use { store =>
-            awaitReady(store) *>
-              (jtis.traverse(store.isRevoked), store.subjects.get.revokedBefore("u-7")).tupled
+          KafkaInvalidations.resource[IO](settings(topic)).use { invalidationStore =>
+            awaitReady(invalidationStore) *>
+              (
+                jtis.traverse(invalidationStore.isRevoked),
+                invalidationStore.subjects.get.revokedBefore("u-7")
+              ).tupled
           }
       } yield {
         assert(found._1.forall(identity), "every jti published before start, on all 3 partitions")
@@ -88,13 +93,19 @@ class KafkaInvalidationsSpec extends CatsEffectSuite {
         KafkaInvalidations.resource[IO](settings(topic)),
         KafkaInvalidations.resource[IO](settings(topic))
       ).tupled
-      nodes.use { (first, second) =>
+      nodes.use { (firstInvalidationStore, secondInvalidationStore) =>
         val jtis = List.fill(30)(UUID.randomUUID().toString)
         for {
-          _ <- awaitReady(first) *> awaitReady(second)
+          _ <- awaitReady(firstInvalidationStore) *> awaitReady(secondInvalidationStore)
           _ <- jtis.traverse_(jti => publish.publish(TokenInvalidation.Token(jti, later)))
-          _ <- eventually(jtis.traverse(first.isRevoked).map(_.forall(identity)), "all on node a")
-          _ <- eventually(jtis.traverse(second.isRevoked).map(_.forall(identity)), "all on node b")
+          _ <- eventually(
+                 jtis.traverse(firstInvalidationStore.isRevoked).map(_.forall(identity)),
+                 "all on node a"
+               )
+          _ <- eventually(
+                 jtis.traverse(secondInvalidationStore.isRevoked).map(_.forall(identity)),
+                 "all on node b"
+               )
         } yield ()
       }
     }
@@ -121,14 +132,14 @@ class KafkaInvalidationsSpec extends CatsEffectSuite {
         ProducerSettings[IO, String, String].withBootstrapServers(bootstrap.getOrElse(""))
       )
       val jti = UUID.randomUUID().toString
-      KafkaInvalidations.resource[IO](settings(topic)).use { store =>
+      KafkaInvalidations.resource[IO](settings(topic)).use { invalidationStore =>
         for {
-          _ <- awaitReady(store)
+          _ <- awaitReady(invalidationStore)
           // Same key, so the same partition: the good record sits behind the bad one.
           _     <- raw.use(_.produceOne_(topic, s"jti:$jti", "{not json").flatten)
           _     <- publish.publish(TokenInvalidation.Token(jti, later))
-          _     <- eventually(store.isRevoked(jti), "the record after the malformed one")
-          ready <- store.ready
+          _     <- eventually(invalidationStore.isRevoked(jti), "the record after the malformed one")
+          ready <- invalidationStore.ready
         } yield assert(ready)
       }
     }

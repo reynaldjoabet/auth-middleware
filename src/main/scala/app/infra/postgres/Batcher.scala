@@ -53,13 +53,13 @@ object Batcher {
 
   /**
     * @param workers
-    *   statements of this kind in flight at once; each needs a session from `pool`
+    *   statements of this kind in flight at once; each needs a session from `sessionPool`
     * @param capacity
     *   calls that may wait; past it a call fails at once instead of queueing behind a stalled
     *   database
     */
   def resource[F[_], K, V](
-      pool: SessionPool[F],
+      sessionPool: SessionPool[F],
       workers: Int,
       maxBatch: Int,
       capacity: Int,
@@ -81,19 +81,19 @@ object Batcher {
       }
 
     def worker(queue: Queue[F, Pending[F, K, V]]): F[Unit] =
-      queue.take.flatMap { first =>
-        pool
+      queue.take.flatMap { firstPending =>
+        sessionPool
           .use { session =>
             // Keys that arrived while this worker waited for a session join now.
             val more = if (maxBatch > 1) queue.tryTakeN(Some(maxBatch - 1)) else F.pure(Nil)
             more.flatMap { rest =>
-              val batch = first :: rest
+              val batch = firstPending :: rest
               run(session, batch.map(_.key)).attempt.flatMap(answer(batch, _))
             }
           }
-          // No session in time: `first` fails (`complete` ignores a second
+          // No session in time: `firstPending` fails (`complete` ignores a second
           // answer, so this never overrides one already given).
-          .handleErrorWith(error => first.result.complete(Left(error)).void)
+          .handleErrorWith(error => firstPending.result.complete(Left(error)).void)
       }.foreverM
 
     for {

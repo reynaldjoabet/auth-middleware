@@ -47,7 +47,7 @@ final class AccessTokenValidator(
             val key = TokenVerification.tokenKey(token)
             Option(cache.getIfPresent(key)) match {
               case Some(context) => checkDenylist(token, context)
-              case None      => verify(token, Some((cache, key)))
+              case None          => verify(token, Some((cache, key)))
             }
           }
       }
@@ -69,7 +69,7 @@ final class AccessTokenValidator(
         claims =>
           TokenVerification.contextOf(claims) match {
             case Left((err, detail)) => reject(err, detail)
-            case Right(context)          =>
+            case Right(context)      =>
               ZIO.succeed(remember.foreach { case (cache, key) => cache.put(key, context) }) *>
                 checkDenylist(token, context)
           }
@@ -128,7 +128,7 @@ final class AccessTokenValidator(
   private def accept(context: AuthContext): UIO[Either[AuthError, AuthContext]] =
     events.succeeded(context).as(Right(context))
 
-  private def reject(error: AuthError, detail: String): UIO[Either[AuthError, AuthContext]] =
-    events.failed(error, Option(detail).getOrElse("")).as(Left(error))
+  private def reject(authError: AuthError, detail: String): UIO[Either[AuthError, AuthContext]] =
+    events.failed(authError, Option(detail).getOrElse("")).as(Left(authError))
 
 }

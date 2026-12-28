@@ -107,9 +107,9 @@ object AuthorizationDetail {
           Right(Nil): Either[String, List[AuthorizationDetail]]
         ) { case ((entry, index), acc) =>
           for {
-            rest   <- acc
-            detail <- parse(entry).left.map(reason => s"authorization_details[$index] $reason")
-          } yield detail :: rest
+            remainingAuthorizationDetails <- acc
+            detail                        <- parse(entry).left.map(reason => s"authorization_details[$index] $reason")
+          } yield detail :: remainingAuthorizationDetails
         }
       case _ => Left("authorization_details is not a JSON array")
     }

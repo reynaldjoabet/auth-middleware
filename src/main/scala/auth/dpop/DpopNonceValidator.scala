@@ -54,23 +54,24 @@ object DpopNonceValidator {
     * [[NonceValidationResult.Invalid]].
     */
   def fromStore[F[_]: Applicative](
-      store: DpopNonceStore[F]
+      dpopNonceStore: DpopNonceStore[F]
   ): DpopNonceValidator[F] =
     new DpopNonceValidator[F] {
-      def createNonce: F[DpopNonce] = store.mint
+      def createNonce: F[DpopNonce] = dpopNonceStore.mint
 
       def validateNonce(presented: Option[String]): F[NonceValidationResult] =
         presented match {
           case None        => NonceValidationResult.Missing.pure[F]
           case Some(value) =>
-            store.consume(value).map {
+            dpopNonceStore.consume(value).map {
               case true  => NonceValidationResult.Valid
               case false => NonceValidationResult.Invalid
             }
         }
 
       // The presented nonce is used up, so the client always needs another.
-      def nextNonce(presented: Option[String]): F[Option[DpopNonce]] = store.mint.map(Some(_))
+      def nextNonce(presented: Option[String]): F[Option[DpopNonce]] =
+        dpopNonceStore.mint.map(Some(_))
     }
 
   /**
@@ -125,17 +126,21 @@ object DpopNonceValidator {
       forwardSkew: FiniteDuration = 5.seconds
   ): F[DpopNonceValidator[F]] =
     Sync[F].delay {
-      val nonces = new StatelessNonces(key, previousKeys, lifetime, forwardSkew)
+      val statelessNonces = new StatelessNonces(key, previousKeys, lifetime, forwardSkew)
 
       new DpopNonceValidator[F] {
         def createNonce: F[DpopNonce] =
-          Sync[F].realTimeInstant.flatMap(now => Sync[F].delay(nonces.create(now)))
+          Sync[F].realTimeInstant.flatMap(now => Sync[F].delay(statelessNonces.create(now)))
 
         def validateNonce(presented: Option[String]): F[NonceValidationResult] =
-          Sync[F].realTimeInstant.flatMap(now => Sync[F].delay(nonces.check(presented, now)))
+          Sync[F].realTimeInstant.flatMap(now =>
+            Sync[F].delay(statelessNonces.check(presented, now))
+          )
 
         def nextNonce(presented: Option[String]): F[Option[DpopNonce]] =
-          Sync[F].realTimeInstant.flatMap(now => Sync[F].delay(nonces.next(presented, now)))
+          Sync[F].realTimeInstant.flatMap(now =>
+            Sync[F].delay(statelessNonces.next(presented, now))
+          )
       }
     }
 

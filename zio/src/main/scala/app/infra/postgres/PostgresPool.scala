@@ -56,7 +56,9 @@ private[postgres] object PostgresPool {
   ): ZIO[Scope, Throwable, PostgresPool] =
     for {
       source <-
-        ZIO.fromAutoCloseable(ZIO.attemptBlocking(open(database, name, size, timeout, sessionSettings)))
+        ZIO.fromAutoCloseable(
+          ZIO.attemptBlocking(open(database, name, size, timeout, sessionSettings))
+        )
       // NoOp: Magnum's own logger prints the values of a statement at TRACE.
       transactor <- (ZLayer.succeed[javax.sql.DataSource](source) >>>
                       TransactorZIO.layer(SqlLogger.NoOp)).build.map(_.get)

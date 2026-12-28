@@ -42,8 +42,8 @@ object Server {
     *   run for every request [[LoadShedding]] rejects; hook a counter here
     */
   def resource[F[_]: Async: Network: Tracer](
-      config: AppConfig,
-      denylist: TokenDenylist[F],
+      appConfig: AppConfig,
+      tokenDenylist: TokenDenylist[F],
       events: AuthEvents[F],
       telemetry: AuthTelemetry[F] = AuthTelemetry.noop[F],
       jtiStore: Option[DpopJtiStore[F]] = None,
@@ -52,40 +52,40 @@ object Server {
       ready: Option[F[Boolean]] = None
   ): Resource[F, Http4sServer] =
     for {
-      dataSource <- Database.pool[F](config.db)
+      dataSource <- Database.pool[F](appConfig.db)
 
       // Flipped on shutdown so /ready fails while the node still serves.
       draining <- Resource.eval(Ref.of[F, Boolean](false))
 
       // Before anything binds: a node whose schema is behind must not serve.
       _ <- Resource.eval(
-             if (config.db.migrateOnStart)
-               Database.migrate[F](dataSource, config.db.baselineOnMigrate)
+             if (appConfig.db.migrateOnStart)
+               Database.migrate[F](dataSource, appConfig.db.baselineOnMigrate)
              else Database.verifyMigrated[F](dataSource)
            )
 
       // RFC 7662 revocation via the AS (fail closed); owns its pooled client.
-      introspection <- config.auth.introspectionConfig match {
-                         case None         => Resource.pure[F, Option[TokenIntrospection[F]]](None)
-                         case Some(config) =>
+      introspection <- appConfig.auth.introspectionConfig match {
+                         case None                      => Resource.pure[F, Option[TokenIntrospection[F]]](None)
+                         case Some(introspectionConfig) =>
                            EmberClientBuilder
                              .default[F]
                              .build
-                             .evalMap(TokenIntrospection.http4s[F](config, _))
+                             .evalMap(TokenIntrospection.http4s[F](introspectionConfig, _))
                              .map(Some(_))
                        }
 
       // The validator instruments what it is given, so the denylist, the
       // introspection client and Nimbus's JWKS cache are all covered from this
       // one wiring point.
-      validator <- AccessTokenValidator
-                     .default[F](
-                       config.auth.toAccessTokenConfig,
-                       events,
-                       denylist,
-                       introspection,
-                       telemetry
-                     )
+      accessTokenValidator <- AccessTokenValidator
+                                .default[F](
+                                  appConfig.auth.toAccessTokenConfig,
+                                  events,
+                                  tokenDenylist,
+                                  introspection,
+                                  telemetry
+                                )
 
       // Stateless (Duende-pattern) nonces: multi-node with a shared key, no
       // store. Without configured key material, fall back to an ephemeral
@@ -97,9 +97,11 @@ object Server {
                               case injected @ Some(_) =>
                                 Resource.pure[F, Option[DpopNonceValidator[F]]](injected)
                               case None =>
-                                if (config.auth.dpop.enabled && config.auth.dpop.nonce.enabled)
+                                if (
+                                  appConfig.auth.dpop.enabled && appConfig.auth.dpop.nonce.enabled
+                                )
                                   Resource.eval(
-                                    (config.auth.dpop.nonce.decodedKey match {
+                                    (appConfig.auth.dpop.nonce.decodedKey match {
                                       case Some(key) => key.pure[F]
                                       case None      =>
                                         Async[F].delay(
@@ -112,8 +114,8 @@ object Server {
                                     }).flatMap(key =>
                                       DpopNonceValidator.stateless[F](
                                         key,
-                                        config.auth.dpop.nonce.decodedPreviousKeys,
-                                        config.auth.dpop.nonce.lifetime
+                                        appConfig.auth.dpop.nonce.decodedPreviousKeys,
+                                        appConfig.auth.dpop.nonce.lifetime
                                       )
                                     ).map(Some(_))
                                   )
@@ -121,7 +123,7 @@ object Server {
                             }
 
       dpopVerifier <-
-        if (config.auth.dpop.enabled)
+        if (appConfig.auth.dpop.enabled)
           // jti single-use anchors DPoP replay defence. `None` -> per-node
           // in-memory (one node sees every request, so that suffices); a
           // multi-node deployment injects a shared store so a replayed jti is
@@ -139,24 +141,24 @@ object Server {
       authMw =
         AccessTokenAuth
           .middleware[F](
-            validator,
+            accessTokenValidator,
             events,
             dpopVerifier = dpopVerifier,
-            clientCertificates = config.auth.mtlsForwardedCertHeader
+            clientCertificates = appConfig.auth.mtlsForwardedCertHeader
               .map(header =>
                 ClientCertificates
-                  .fromForwardedHeader[F](config.auth.trustedProxies, CIString(header))
+                  .fromForwardedHeader[F](appConfig.auth.trustedProxies, CIString(header))
               )
           )
       // Shedding is outermost so an overloaded node spends almost nothing on
       // a request it will refuse; the timeout bounds everything beneath it.
       httpApp <- Resource.eval(
                    LoadShedding.httpApp[F](
-                     config.http.maxInFlight,
+                     appConfig.http.maxInFlight,
                      ServerTracing.DefaultExcludedPaths,
                      onShed.getOrElse(Async[F].unit)
                    )(
-                     Timeout.httpApp[F](config.http.requestTimeout)(
+                     Timeout.httpApp[F](appConfig.http.requestTimeout)(
                        HttpApi
                          .httpApp[F](
                            draining.get.ifM(
@@ -174,12 +176,12 @@ object Server {
                  )
       server <- EmberServerBuilder
                   .default[F]
-                  .withHost(config.http.host)
-                  .withPort(config.http.port)
+                  .withHost(appConfig.http.host)
+                  .withPort(appConfig.http.port)
                   .withHttpApp(httpApp)
-                  .withIdleTimeout(config.http.idleTimeout)
-                  .withShutdownTimeout(config.http.shutdownTimeout)
-                  .withMaxConnections(config.http.maxConnections)
+                  .withIdleTimeout(appConfig.http.idleTimeout)
+                  .withShutdownTimeout(appConfig.http.shutdownTimeout)
+                  .withMaxConnections(appConfig.http.maxConnections)
                   .build
 
       // Acquired last, so released first on SIGTERM — while the server is
@@ -192,9 +194,9 @@ object Server {
              Async[F].delay(
                log.info(
                  "Shutdown requested: failing readiness, draining for {}",
-                 config.http.drainDelay
+                 appConfig.http.drainDelay
                )
-             ) *> draining.set(true) *> Async[F].sleep(config.http.drainDelay)
+             ) *> draining.set(true) *> Async[F].sleep(appConfig.http.drainDelay)
            )
     } yield server
 

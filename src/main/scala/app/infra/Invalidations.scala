@@ -13,20 +13,20 @@ import app.infra.kafka.KafkaInvalidations
   */
 object Invalidations {
 
-  def resource(config: AppConfig): Resource[IO, Option[InvalidationStore[IO]]] =
-    if (config.revocation.kafka.enabled)
-      KafkaInvalidations.resource[IO](config.revocation.kafka).map(Some(_))
+  def resource(appConfig: AppConfig): Resource[IO, Option[InvalidationStore[IO]]] =
+    if (appConfig.revocation.kafka.enabled)
+      KafkaInvalidations.resource[IO](appConfig.revocation.kafka).map(Some(_))
     else Resource.pure(None)
 
   /**
     * With the feed on, revocation checks are map reads: a per-node revocation cache in front of
     * them would only delay revocations, so it is switched off.
     */
-  def adjust(config: AppConfig): AppConfig =
-    if (!config.revocation.kafka.enabled) config
+  def adjust(appConfig: AppConfig): AppConfig =
+    if (!appConfig.revocation.kafka.enabled) appConfig
     else
-      config.copy(auth =
-        config.auth.copy(cache = config.auth.cache.copy(revocationTtl = Duration.Zero))
+      appConfig.copy(auth =
+        appConfig.auth.copy(cache = appConfig.auth.cache.copy(revocationTtl = Duration.Zero))
       )
 
 }

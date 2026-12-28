@@ -29,7 +29,7 @@ object TokenIntrospection {
     * expired. Tokens are kept only as SHA-256 hashes.
     */
   def make(
-      client: CommonHttpClient,
+      httpClient: CommonHttpClient,
       endpoint: URL,
       exchange: IntrospectionExchange,
       cacheTtl: FiniteDuration,
@@ -43,7 +43,7 @@ object TokenIntrospection {
           .maximumSize(cacheMaxEntries)
           .build[String, IntrospectionResult]()
       )
-      new Live(client, endpoint, exchange, answers, waiting)
+      new Live(httpClient, endpoint, exchange, answers, waiting)
     }
 
   private final class Live(
@@ -87,11 +87,11 @@ object TokenIntrospection {
         }
       }
 
-    private def remember(key: String, answer: IntrospectionResult): UIO[Unit] =
+    private def remember(key: String, introspectionResult: IntrospectionResult): UIO[Unit] =
       ZIO
-        .succeed(answers.foreach(_.put(key, answer)))
+        .succeed(answers.foreach(_.put(key, introspectionResult)))
         .unless(
-          answer == IntrospectionResult.Unavailable
+          introspectionResult == IntrospectionResult.Unavailable
         )
         .unit
 
@@ -101,11 +101,11 @@ object TokenIntrospection {
         form  <- ZIO.attempt(exchange.form(token))
         reply <- client.send(request(form)).mapError(unanswered)
         // Blocking: checking a signed answer may fetch the server's keys.
-        answer <- ZIO.attemptBlocking(exchange.answer(reply.status.code, reply.body))
-        _      <- (ZIO.logWarning("Introspection gave no usable answer") @@
+        introspectionResult <- ZIO.attemptBlocking(exchange.answer(reply.status.code, reply.body))
+        _                   <- (ZIO.logWarning("Introspection gave no usable answer") @@
                ZIOAspect.annotated("status", reply.status.code.toString))
-               .when(answer == IntrospectionResult.Unavailable)
-      } yield answer).catchAllCause(cause =>
+               .when(introspectionResult == IntrospectionResult.Unavailable)
+      } yield introspectionResult).catchAllCause(cause =>
         ZIO.logWarningCause("Introspection failed", cause).as(IntrospectionResult.Unavailable)
       )
 

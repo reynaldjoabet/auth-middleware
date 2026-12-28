@@ -26,11 +26,11 @@ final case class SharedStores[F[_]](
 
 object SharedStores {
 
-  def resource(config: AppConfig): Resource[IO, SharedStores[IO]] =
-    config.store.backend match {
+  def resource(appConfig: AppConfig): Resource[IO, SharedStores[IO]] =
+    appConfig.store.backend match {
       case StoreBackend.Redis =>
-        val timeout = config.redis.commandTimeout
-        SageClient.resource(config.redis.toSageConfig).map { redis =>
+        val timeout = appConfig.redis.commandTimeout
+        SageClient.resource(appConfig.redis.toSageConfig).map { redis =>
           SharedStores[IO](
             RedisTokenDenylist[IO](redis, timeout),
             RedisDpopJtiStore[IO](redis, timeout),
@@ -38,7 +38,7 @@ object SharedStores {
           )
         }
       case StoreBackend.Postgres =>
-        PostgresStores.resource[IO](config.db, config.store.postgres)
+        PostgresStores.resource[IO](appConfig.db, appConfig.store.postgres)
     }
 
 }

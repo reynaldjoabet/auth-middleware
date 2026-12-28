@@ -24,7 +24,7 @@ final case class AuditRecord(
   * append-only table, SIEM) for compliance.
   */
 trait Audit[F[_]] {
-  def record(entry: AuditRecord): F[Unit]
+  def record(auditRecord: AuditRecord): F[Unit]
 }
 
 object Audit {
@@ -36,7 +36,7 @@ object Audit {
   def inMemory[F[_]: Sync]: F[(Audit[F], F[List[AuditRecord]])] =
     Ref.of[F, List[AuditRecord]](Nil).map { ref =>
       val sink = new Audit[F] {
-        def record(entry: AuditRecord): F[Unit] = ref.update(entry :: _)
+        def record(auditRecord: AuditRecord): F[Unit] = ref.update(auditRecord :: _)
       }
       (sink, ref.get.map(_.reverse))
     }
@@ -45,13 +45,13 @@ object Audit {
 
 /**
   * Adapts an [[Audit]] sink to the [[AuthEvents]] seam: every granted or denied decision is written
-  * to the audit trail, then forwarded to `underlying`.
+  * to the audit trail, then forwarded to `underlyingAuthEvents`.
   */
 object AuditAuthEvents {
 
   def apply[F[_]: Sync](
       audit: Audit[F],
-      underlying: AuthEvents[F]
+      underlyingAuthEvents: AuthEvents[F]
   ): AuthEvents[F] =
     new AuthEvents[F] {
 
@@ -66,39 +66,39 @@ object AuditAuthEvents {
               tokenId = context.tokenId.map(t => t.value: String)
             )
           )
-        } *> underlying.authSucceeded(context)
+        } *> underlyingAuthEvents.authSucceeded(context)
 
-      def authFailed(error: AuthError, internalDetail: String): F[Unit] =
+      def authFailed(authError: AuthError, internalDetail: String): F[Unit] =
         Sync[F].realTimeInstant.flatMap { now =>
           audit.record(
             AuditRecord(
               at = now,
-              decision = s"denied:${outcomeCode(error)}",
+              decision = s"denied:${outcomeCode(authError)}",
               subject = None,
               clientId = None,
               tokenId = None
             )
           )
-        } *> underlying.authFailed(error, internalDetail)
+        } *> underlyingAuthEvents.authFailed(authError, internalDetail)
 
       // A challenge (e.g. use_dpop_nonce) is routine protocol flow, not a
       // denial — record it under its own decision prefix so failure metrics
       // and compliance reviews are not polluted with non-failures.
       override def challengeIssued(
-          error: AuthError,
+          authError: AuthError,
           internalDetail: String
       ): F[Unit] =
         Sync[F].realTimeInstant.flatMap { now =>
           audit.record(
             AuditRecord(
               at = now,
-              decision = s"challenged:${outcomeCode(error)}",
+              decision = s"challenged:${outcomeCode(authError)}",
               subject = None,
               clientId = None,
               tokenId = None
             )
           )
-        } *> underlying.challengeIssued(error, internalDetail)
+        } *> underlyingAuthEvents.challengeIssued(authError, internalDetail)
     }
 
 }

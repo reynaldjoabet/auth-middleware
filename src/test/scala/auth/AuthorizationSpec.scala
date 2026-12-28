@@ -68,7 +68,7 @@ class AuthorizationSpec extends CatsEffectSuite {
   // and Caffeine, and a busy machine (other suites, Kafka, Postgres) can stretch that well past a
   // few hundred milliseconds. Only the test that wants a timeout asks for a short one.
   private def evaluator(
-      pdp: FakePdp,
+      fakePdp: FakePdp,
       cacheTtl: FiniteDuration = Duration.Zero,
       requestTimeout: FiniteDuration = 10.seconds
   ) =
@@ -78,7 +78,7 @@ class AuthorizationSpec extends CatsEffectSuite {
         requestTimeout = requestTimeout,
         cacheTtl = cacheTtl
       ),
-      Client.fromHttpApp(pdp.app)
+      Client.fromHttpApp(fakePdp.app)
     )
 
   // --- the API --------------------------------------------------------------
@@ -93,7 +93,7 @@ class AuthorizationSpec extends CatsEffectSuite {
     *     Level 2: PDP allows can_read on employee {id}
     * }}}
     */
-  private def app(pdp: AccessEvaluator[IO]) = {
+  private def app(accessEvaluator: AccessEvaluator[IO]) = {
     val employee = AuthedRoutes.of[AuthContext, IO] {
       case GET -> Root / "tenants" / _ / "payroll" / "employees" / id as _ => Ok(s"employee $id")
     }
@@ -113,7 +113,7 @@ class AuthorizationSpec extends CatsEffectSuite {
       )(
         AccessTokenAuth.requireTenant[IO](tenantOf)(
           AccessTokenAuth.requireAny[IO](roles = Set(PayrollAdmin), scopes = Set(PayrollRead))(
-            AccessTokenAuth.requirePermission[IO](pdp, "can_read", employeeOf)(employee)
+            AccessTokenAuth.requirePermission[IO](accessEvaluator, "can_read", employeeOf)(employee)
           )
         )
       )
@@ -149,9 +149,9 @@ class AuthorizationSpec extends CatsEffectSuite {
   // --- Level 1: tenant ------------------------------------------------------
 
   test("a token for another tenant is 403 access_denied, before the PDP is asked") {
-    val pdp = new FakePdp
+    val fakePdp = new FakePdp
     for {
-      evaluator <- evaluator(pdp)
+      evaluator <- evaluator(fakePdp)
       response  <- get(app(evaluator), "/tenants/customer-999/payroll/employees/123", token())
       body      <- response.as[Json]
     } yield {
@@ -161,20 +161,20 @@ class AuthorizationSpec extends CatsEffectSuite {
         response.headers.get(CIString("WWW-Authenticate")).isEmpty,
         "nothing a client could request"
       )
-      assertEquals(pdp.calls.get, 0)
+      assertEquals(fakePdp.calls.get, 0)
     }
   }
 
   test("a token without a tenant claim is refused on a tenant-scoped route") {
-    val pdp = new FakePdp
-    evaluator(pdp)
+    val fakePdp = new FakePdp
+    evaluator(fakePdp)
       .flatMap(e => get(app(e), employee123, token(tenant = None)))
       .map(r => assertEquals(r.status, Status.Forbidden))
   }
 
   test("scopes as an scp array count, like a scope string") {
-    val pdp = new FakePdp
-    evaluator(pdp)
+    val fakePdp = new FakePdp
+    evaluator(fakePdp)
       .flatMap(e => get(app(e), employee123, token(roles = Nil, scopes = List("payroll.read"))))
       .map(r => assertEquals(r.status, Status.Ok))
   }
@@ -182,13 +182,13 @@ class AuthorizationSpec extends CatsEffectSuite {
   // --- Level 2: the PDP -----------------------------------------------------
 
   test("the PDP allows: 200, after an AuthZEN request naming user, tenant, action and resource") {
-    val pdp = new FakePdp
+    val fakePdp = new FakePdp
     for {
-      evaluator <- evaluator(pdp)
+      evaluator <- evaluator(fakePdp)
       response  <- get(app(evaluator), employee123, token())
     } yield {
       assertEquals(response.status, Status.Ok)
-      val cursor = pdp.lastBody.get.hcursor
+      val cursor = fakePdp.lastBody.get.hcursor
       assertEquals(cursor.downField("subject").get[String]("type"), Right("user"))
       assertEquals(cursor.downField("subject").get[String]("id"), Right("u-1"))
       assertEquals(
@@ -206,18 +206,18 @@ class AuthorizationSpec extends CatsEffectSuite {
   }
 
   test("the PDP denies: 403 access_denied, although the token's role would allow it") {
-    val pdp = new FakePdp
-    evaluator(pdp)
+    val fakePdp = new FakePdp
+    evaluator(fakePdp)
       .flatMap(e => get(app(e), "/tenants/customer-123/payroll/employees/456", token()))
       .map(r => assertEquals(r.status, Status.Forbidden))
   }
 
   test("a role removed in IAM takes effect on the next call, with no new token") {
-    val pdp = new FakePdp
+    val fakePdp = new FakePdp
     for {
-      evaluator <- evaluator(pdp)
+      evaluator <- evaluator(fakePdp)
       before    <- get(app(evaluator), employee123, token())
-      _         <- IO(pdp.allowed.set(Set.empty))
+      _         <- IO(fakePdp.allowed.set(Set.empty))
       after     <- get(app(evaluator), employee123, token())
     } yield {
       assertEquals(before.status, Status.Ok)
@@ -226,14 +226,14 @@ class AuthorizationSpec extends CatsEffectSuite {
   }
 
   test("a PDP error or a slow PDP is 503, never an answer") {
-    val (broken, slow) = (new FakePdp, new FakePdp)
-    broken.failWith = Some(Status.InternalServerError)
+    val (brokenFakePdp, slowFakePdp) = (new FakePdp, new FakePdp)
+    brokenFakePdp.failWith = Some(Status.InternalServerError)
     // Far longer than the timeout, which cancels the wait: the test takes about as long as the
     // timeout, and the PDP is too slow however busy the machine is.
-    slow.delay = 1.minute
+    slowFakePdp.delay = 1.minute
     for {
-      whenBroken <- evaluator(broken).flatMap(e => get(app(e), employee123, token()))
-      whenSlow   <- evaluator(slow, requestTimeout = 200.millis)
+      whenBroken <- evaluator(brokenFakePdp).flatMap(e => get(app(e), employee123, token()))
+      whenSlow   <- evaluator(slowFakePdp, requestTimeout = 200.millis)
                     .flatMap(e => get(app(e), employee123, token()))
     } yield {
       assertEquals(whenBroken.status, Status.ServiceUnavailable)
@@ -242,22 +242,22 @@ class AuthorizationSpec extends CatsEffectSuite {
   }
 
   test("decisions are reused for the cache TTL; a different resource asks again") {
-    val pdp = new FakePdp
+    val fakePdp = new FakePdp
     for {
-      evaluator <- evaluator(pdp, cacheTtl = 1.minute)
+      evaluator <- evaluator(fakePdp, cacheTtl = 1.minute)
       _         <- get(app(evaluator), employee123, token())
       _         <- get(app(evaluator), employee123, token())
       _         <- get(app(evaluator), "/tenants/customer-123/payroll/employees/456", token())
-    } yield assertEquals(pdp.calls.get, 2)
+    } yield assertEquals(fakePdp.calls.get, 2)
   }
 
   test("errors are not cached") {
-    val pdp = new FakePdp
-    pdp.failWith = Some(Status.BadGateway)
+    val fakePdp = new FakePdp
+    fakePdp.failWith = Some(Status.BadGateway)
     for {
-      evaluator <- evaluator(pdp, cacheTtl = 1.minute)
+      evaluator <- evaluator(fakePdp, cacheTtl = 1.minute)
       failed    <- get(app(evaluator), employee123, token())
-      _         <- IO { pdp.failWith = None }
+      _         <- IO { fakePdp.failWith = None }
       ok        <- get(app(evaluator), employee123, token())
     } yield {
       assertEquals(failed.status, Status.ServiceUnavailable)
@@ -266,7 +266,7 @@ class AuthorizationSpec extends CatsEffectSuite {
   }
 
   test("a machine token is sent as a client subject") {
-    val pdp = new FakePdp
+    val fakePdp = new FakePdp
     // client_credentials: sub equals client_id, so no user is present.
     val machine = sign(
       new JWTClaimsSet.Builder(claims(sub = "mobile-app", scope = Some("payroll.read")))
@@ -274,10 +274,10 @@ class AuthorizationSpec extends CatsEffectSuite {
         .build()
     )
     for {
-      evaluator <- evaluator(pdp)
+      evaluator <- evaluator(fakePdp)
       _         <- get(app(evaluator), employee123, machine)
     } yield {
-      val subject = pdp.lastBody.get.hcursor.downField("subject")
+      val subject = fakePdp.lastBody.get.hcursor.downField("subject")
       assertEquals(subject.get[String]("type"), Right("client"))
       assertEquals(subject.get[String]("id"), Right("mobile-app"))
     }

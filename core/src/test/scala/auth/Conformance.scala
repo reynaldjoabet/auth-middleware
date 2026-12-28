@@ -127,14 +127,18 @@ object Conformance {
 
   def expected(testCase: Case): Seen =
     testCase.expected match {
-      case Right(subject) => Seen(200, Map.empty, s"sub=$subject", nonceIssued(testCase))
-      case Left(error)    =>
-        val challenge =
-          AuthChallenge.of(error, Realm, dpopAlgs = Option.when(testCase.setup.dpop)("ES256 PS256"))
+      case Right(subject)  => Seen(200, Map.empty, s"sub=$subject", nonceIssued(testCase))
+      case Left(authError) =>
+        val authChallenge =
+          AuthChallenge.of(
+            authError,
+            Realm,
+            dpopAlgs = Option.when(testCase.setup.dpop)("ES256 PS256")
+          )
         Seen(
-          challenge.status,
-          challenge.headers.filter { case (name, _) => Compared.contains(name) }.toMap,
-          challenge.jsonBody.getOrElse(""),
+          authChallenge.status,
+          authChallenge.headers.filter { case (name, _) => Compared.contains(name) }.toMap,
+          authChallenge.jsonBody.getOrElse(""),
           nonceIssued(testCase)
         )
     }
@@ -142,7 +146,9 @@ object Conformance {
   // RFC 9449 §8.2: with nonces on, an answer to a DPoP request carries a new one,
   // whatever the answer is, unless the client should keep the one it presented.
   private def nonceIssued(testCase: Case): Boolean =
-    testCase.setup.nonces && !testCase.keepsNonce && testCase.authorization.exists(_.toLowerCase.startsWith("dpop "))
+    testCase.setup.nonces && !testCase.keepsNonce && testCase.authorization.exists(
+      _.toLowerCase.startsWith("dpop ")
+    )
 
   lazy val cases: List[Case] = bearerCases ++ proofCases ++ nonceCases ++ certificateCases
 

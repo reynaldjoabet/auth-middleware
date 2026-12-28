@@ -63,25 +63,26 @@ object PostgresStores {
     * background.
     */
   def resource[F[_]: Async: Network: Console](
-      config: DbConfig,
-      settings: PostgresStoreSettings
+      dbConfig: DbConfig,
+      postgresStoreSettings: PostgresStoreSettings
   ): Resource[F, SharedStores[F]] =
     for {
-      pool <- SessionPool.resource[F](
-                session(config, settings),
-                settings.sessions,
-                settings.commandTimeout
-              )
-      stores <- Stores.resource(pool, settings)
+      sessionPool <- SessionPool.resource[F](
+                       session(dbConfig, postgresStoreSettings),
+                       postgresStoreSettings.sessions,
+                       postgresStoreSettings.commandTimeout
+                     )
+      stores <- Stores.resource(sessionPool, postgresStoreSettings)
       // Its own session and deadline: under load the hot path keeps every
       // pooled session busy, and a sweep must not fail for want of one (or
       // take one from a request).
-      sweeping <- SessionPool.resource[F](
-                    session(config, settings.copy(commandTimeout = Sweeper.Timeout)),
-                    size = 1,
-                    Sweeper.Timeout
-                  )
-      _ <- Sweeper(sweeping, settings).background
+      sweepingSessionPool <-
+        SessionPool.resource[F](
+          session(dbConfig, postgresStoreSettings.copy(commandTimeout = Sweeper.Timeout)),
+          size = 1,
+          Sweeper.Timeout
+        )
+      _ <- Sweeper(sweepingSessionPool, postgresStoreSettings).background
     } yield SharedStores(stores.denylist, stores.jtis, stores.nonces)
 
   /**
@@ -89,8 +90,8 @@ object PostgresStores {
     * already given up on, which frees the session: see [[SessionPool]].
     */
   def session[F[_]: Async: Network: Console](
-      config: DbConfig,
-      settings: PostgresStoreSettings
+      dbConfig: DbConfig,
+      postgresStoreSettings: PostgresStoreSettings
   ): Resource[F, Session[F]] = {
     // Skunk traces and meters every statement; the stores already report
     // their latency through AuthTelemetry, so its instrumentation stays off.
@@ -98,15 +99,15 @@ object PostgresStores {
     given MeterProvider[F]  = MeterProvider.noop[F]
     Session
       .Builder[F]
-      .withHost(config.host)
-      .withPort(config.port)
-      .withUserAndPassword(config.user, config.password.value)
-      .withDatabase(config.name)
+      .withHost(dbConfig.host)
+      .withPort(dbConfig.port)
+      .withUserAndPassword(dbConfig.user, dbConfig.password.value)
+      .withDatabase(dbConfig.name)
       .withConnectionParameters(
         Session.DefaultConnectionParameters ++ Map(
           "application_name"   -> "auth-middleware-store",
-          "statement_timeout"  -> settings.commandTimeout.toMillis.toString,
-          "synchronous_commit" -> (if (settings.synchronousCommit) "on" else "off"),
+          "statement_timeout"  -> postgresStoreSettings.commandTimeout.toMillis.toString,
+          "synchronous_commit" -> (if (postgresStoreSettings.synchronousCommit) "on" else "off"),
           // Short OLTP statements: compiling one would cost more than running
           // it. PostgreSQL 19 turns JIT off by default; this makes 18 match.
           "jit" -> "off"
@@ -191,17 +192,17 @@ object PostgresStores {
   object Stores {
 
     def resource[F[_]: Async](
-        pool: SessionPool[F],
-        settings: PostgresStoreSettings,
+        sessionPool: SessionPool[F],
+        postgresStoreSettings: PostgresStoreSettings,
         retentionMargin: FiniteDuration = 30.seconds
     ): Resource[F, Stores[F]] = {
       def batcher[K, V](run: (Session[F], List[K]) => F[List[V]]) =
         Batcher.resource[F, K, V](
-          pool,
-          workers = settings.sessions,
-          maxBatch = settings.maxBatch,
+          sessionPool,
+          workers = postgresStoreSettings.sessions,
+          maxBatch = postgresStoreSettings.maxBatch,
           capacity = QueueCapacity,
-          timeout = settings.commandTimeout
+          timeout = postgresStoreSettings.commandTimeout
         )(run)
 
       for {
@@ -225,7 +226,7 @@ object PostgresStores {
                         .map(firstOccurrences(nonces, _))
                     }
       } yield Stores(
-        new PostgresTokenDenylist[F](revoked, pool),
+        new PostgresTokenDenylist[F](revoked, sessionPool),
         new DpopJtiStore[F] {
           def markUsed(key: String, retention: FiniteDuration): F[Boolean] =
             spent((key, retention + retentionMargin))
@@ -296,11 +297,14 @@ object PostgresStores {
       * failure is logged and the next round tries again: expired rows are already ignored by every
       * read, so a missed sweep costs space, not correctness.
       */
-    def apply[F[_]: Async](pool: SessionPool[F], settings: PostgresStoreSettings): F[Unit] = {
-      val batch = settings.sweepBatch: Int
+    def apply[F[_]: Async](
+        sessionPool: SessionPool[F],
+        postgresStoreSettings: PostgresStoreSettings
+    ): F[Unit] = {
+      val batch = postgresStoreSettings.sweepBatch: Int
 
       def drain(statement: Command[Int]): F[Long] =
-        pool.use(_.execute(statement)(batch)).flatMap {
+        sessionPool.use(_.execute(statement)(batch)).flatMap {
           case Completion.Delete(n) if n >= batch => drain(statement).map(_ + n)
           case Completion.Delete(n)               => Async[F].pure(n.toLong)
           case _                                  => Async[F].pure(0L)
@@ -316,7 +320,7 @@ object PostgresStores {
           }
         }
 
-      (Async[F].sleep(settings.sweepInterval) *> round).foreverM
+      (Async[F].sleep(postgresStoreSettings.sweepInterval) *> round).foreverM
     }
 
   }

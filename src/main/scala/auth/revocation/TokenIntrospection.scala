@@ -107,18 +107,18 @@ object TokenIntrospection {
     * load sends one introspection per in-flight request at the same instant.
     */
   def http4s[F[_]: Async](
-      config: IntrospectionConfig,
+      introspectionConfig: IntrospectionConfig,
       client: Client[F]
   ): F[TokenIntrospection[F]] =
     Async[F].delay {
-      val exchange = config.exchange
-      val cache    = Option.when(config.cacheTtl > Duration.Zero)(
+      val exchange = introspectionConfig.exchange
+      val cache    = Option.when(introspectionConfig.cacheTtl > Duration.Zero)(
         Caffeine
           .newBuilder()
           .expireAfterWrite(
-            java.time.Duration.ofMillis(config.cacheTtl.toMillis)
+            java.time.Duration.ofMillis(introspectionConfig.cacheTtl.toMillis)
           )
-          .maximumSize(config.cacheMaxEntries)
+          .maximumSize(introspectionConfig.cacheMaxEntries)
           .build[String, Result]()
       )
 
@@ -163,7 +163,7 @@ object TokenIntrospection {
         private def introspect(rawToken: String): F[Result] =
           Async[F]
             .delay(
-              Request[F](Method.POST, config.endpoint)
+              Request[F](Method.POST, introspectionConfig.endpoint)
                 .withEntity(UrlForm(exchange.form(rawToken)*))
                 .putHeaders(
                   exchange.headers.map((name, value) => Header.Raw(CIString(name), value))*
@@ -174,7 +174,7 @@ object TokenIntrospection {
                 .as[String]
                 .flatMap(body => Async[F].blocking(exchange.answer(response.status.code, body)))
             })
-            .timeout(config.requestTimeout)
+            .timeout(introspectionConfig.requestTimeout)
             .handleError(_ => Result.Unavailable)
       }
     }

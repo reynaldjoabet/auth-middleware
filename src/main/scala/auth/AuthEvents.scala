@@ -20,7 +20,7 @@ import org.typelevel.otel4s.Attribute
 trait AuthEvents[F[_]] {
 
   def authSucceeded(context: AuthContext): F[Unit]
-  def authFailed(error: AuthError, internalDetail: String): F[Unit]
+  def authFailed(authError: AuthError, internalDetail: String): F[Unit]
 
   /**
     * A protocol challenge was issued — e.g. `use_dpop_nonce` (RFC 9449 §8): the client is being
@@ -28,19 +28,19 @@ trait AuthEvents[F[_]] {
     * failure in metrics or audit trails. Defaults to [[authFailed]] for implementations written
     * before this hook existed.
     */
-  def challengeIssued(error: AuthError, internalDetail: String): F[Unit] =
-    authFailed(error, internalDetail)
+  def challengeIssued(authError: AuthError, internalDetail: String): F[Unit] =
+    authFailed(authError, internalDetail)
 
 }
 
 object AuthEvents {
 
   def noop[F[_]: Applicative]: AuthEvents[F] = new AuthEvents[F] {
-    def authSucceeded(context: AuthContext): F[Unit]                  = Applicative[F].unit
-    def authFailed(error: AuthError, internalDetail: String): F[Unit] =
+    def authSucceeded(context: AuthContext): F[Unit]                      = Applicative[F].unit
+    def authFailed(authError: AuthError, internalDetail: String): F[Unit] =
       Applicative[F].unit
     override def challengeIssued(
-        error: AuthError,
+        authError: AuthError,
         internalDetail: String
     ): F[Unit] = Applicative[F].unit
   }
@@ -74,8 +74,8 @@ object AuthEvents {
             Sync[F].unit
           )
 
-      def authFailed(error: AuthError, internalDetail: String): F[Unit] =
-        error match {
+      def authFailed(authError: AuthError, internalDetail: String): F[Unit] =
+        authError match {
           case AuthError.ValidationUnavailable =>
             limited(errors, log.isErrorEnabled) { dropped =>
               log.error(
@@ -98,7 +98,7 @@ object AuthEvents {
       // DEBUG, and only the stable code: a challenge is routine protocol flow,
       // and the full error would render payload (e.g. the DPoP nonce) into logs.
       override def challengeIssued(
-          error: AuthError,
+          authError: AuthError,
           internalDetail: String
       ): F[Unit] =
         Sync[F]
@@ -107,7 +107,7 @@ object AuthEvents {
             TraceLogging.withTraceContext() {
               log.debug(
                 "challenge issued ({}): {}",
-                outcomeCode(error),
+                outcomeCode(authError),
                 internalDetail
               )
             },
@@ -149,14 +149,14 @@ object AuthEvents {
       def authSucceeded(context: AuthContext): F[Unit] =
         decisions.inc(Attribute("auth.outcome", "success"))
 
-      def authFailed(error: AuthError, internalDetail: String): F[Unit] =
-        decisions.inc(Attribute("auth.outcome", outcomeCode(error)))
+      def authFailed(authError: AuthError, internalDetail: String): F[Unit] =
+        decisions.inc(Attribute("auth.outcome", outcomeCode(authError)))
 
       override def challengeIssued(
-          error: AuthError,
+          authError: AuthError,
           internalDetail: String
       ): F[Unit] =
-        challenges.inc(Attribute("auth.outcome", outcomeCode(error)))
+        challenges.inc(Attribute("auth.outcome", outcomeCode(authError)))
     }
 
   /**
@@ -168,14 +168,14 @@ object AuthEvents {
       def authSucceeded(context: AuthContext): F[Unit] =
         sinks.toList.traverse_(_.authSucceeded(context))
 
-      def authFailed(error: AuthError, internalDetail: String): F[Unit] =
-        sinks.toList.traverse_(_.authFailed(error, internalDetail))
+      def authFailed(authError: AuthError, internalDetail: String): F[Unit] =
+        sinks.toList.traverse_(_.authFailed(authError, internalDetail))
 
       override def challengeIssued(
-          error: AuthError,
+          authError: AuthError,
           internalDetail: String
       ): F[Unit] =
-        sinks.toList.traverse_(_.challengeIssued(error, internalDetail))
+        sinks.toList.traverse_(_.challengeIssued(authError, internalDetail))
     }
 
 }

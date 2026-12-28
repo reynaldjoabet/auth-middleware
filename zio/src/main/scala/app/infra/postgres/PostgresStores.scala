@@ -39,29 +39,30 @@ object PostgresStores {
     */
   def scoped(
       database: DbSettings,
-      settings: PostgresStoreSettings
+      postgresStoreSettings: PostgresStoreSettings
   ): ZIO[Scope, Throwable, SharedStores] =
     for {
-      pool <- PostgresPool.scoped(
-                database,
-                "auth-stores",
-                settings.sessions,
-                settings.commandTimeout,
-                Map(
-                  // off: a crash can lose the last few hundred ms of spent jtis and nonces.
-                  "synchronous_commit" -> (if (settings.synchronousCommit) "on" else "off"),
-                  // Compiling these short statements would cost more than running them.
-                  "jit" -> "off"
-                )
-              )
-      _ <- requireTables(pool)
+      postgresPool <- PostgresPool.scoped(
+                        database,
+                        "auth-stores",
+                        postgresStoreSettings.sessions,
+                        postgresStoreSettings.commandTimeout,
+                        Map(
+                          // off: a crash can lose the last few hundred ms of spent jtis and nonces.
+                          "synchronous_commit" -> (if (postgresStoreSettings.synchronousCommit) "on"
+                                                   else "off"),
+                          // Compiling these short statements would cost more than running them.
+                          "jit" -> "off"
+                        )
+                      )
+      _ <- requireTables(postgresPool)
       // A connection and a deadline of its own: under load the requests keep
       // every connection of the other pool busy.
-      sweeping <- PostgresPool.scoped(database, "auth-sweeper", size = 1, SweepTimeout)
-      _        <- sweep(sweeping, settings.sweepBatch)
-             .repeat(Schedule.spaced(ZDuration.fromScala(settings.sweepInterval)))
+      sweepingPostgresPool <- PostgresPool.scoped(database, "auth-sweeper", size = 1, SweepTimeout)
+      _                    <- sweep(sweepingPostgresPool, postgresStoreSettings.sweepBatch)
+             .repeat(Schedule.spaced(ZDuration.fromScala(postgresStoreSettings.sweepInterval)))
              .forkScoped
-    } yield stores(pool)
+    } yield stores(postgresPool)
 
   private enum Expiring(val table: String, val key: String) {
 
@@ -71,10 +72,12 @@ object PostgresStores {
 
   }
 
-  private def requireTables(pool: PostgresPool): Task[Unit] =
+  private def requireTables(postgresPool: PostgresPool): Task[Unit] =
     ZIO
       .filter(Expiring.values.toList.map(_.table))(table =>
-        pool.run(sql"SELECT to_regclass($table) IS NULL".query[Boolean].run().contains(true))
+        postgresPool.run(
+          sql"SELECT to_regclass($table) IS NULL".query[Boolean].run().contains(true)
+        )
       )
       .flatMap(missing => ZIO.fail(new SchemaMissing(missing)).unless(missing.isEmpty).unit)
 
@@ -86,39 +89,43 @@ object PostgresStores {
     *   ends the proof
     */
   private[postgres] def stores(
-      pool: PostgresPool,
+      postgresPool: PostgresPool,
       retentionMargin: FiniteDuration = 30.seconds
   ): SharedStores =
     SharedStores(
-      denylist(pool),
-      (key, retention) => spend(pool, key, retention + retentionMargin),
-      lifetime => nonces(pool, lifetime)
+      denylist(postgresPool),
+      (key, retention) => spend(postgresPool, key, retention + retentionMargin),
+      lifetime => nonces(postgresPool, lifetime)
     )
 
-  private def denylist(pool: PostgresPool): TokenDenylist =
+  private def denylist(postgresPool: PostgresPool): TokenDenylist =
     tokenId =>
-      pool.run(
+      postgresPool.run(
         sql"""SELECT true FROM auth.revoked_tokens
               WHERE jti = $tokenId AND expires_at > now()""".query[Boolean].run().nonEmpty
       )
 
   // One row comes back when this call spent the key, none when it was already
   // spent. An expired row is taken over rather than blocking the insert.
-  private def spend(pool: PostgresPool, key: String, retention: FiniteDuration): Task[Boolean] =
-    pool.run(
+  private def spend(
+      postgresPool: PostgresPool,
+      key: String,
+      retention: FiniteDuration
+  ): Task[Boolean] =
+    postgresPool.run(
       sql"""INSERT INTO auth.dpop_spent_jtis (jti, expires_at)
             VALUES ($key, now() + ${retention.toMillis} * interval '1 millisecond')
             ON CONFLICT (jti) DO UPDATE SET expires_at = EXCLUDED.expires_at
               WHERE auth.dpop_spent_jtis.expires_at <= now()""".update.run() == 1
     )
 
-  private def nonces(pool: PostgresPool, lifetime: FiniteDuration): DpopNonceStore =
+  private def nonces(postgresPool: PostgresPool, lifetime: FiniteDuration): DpopNonceStore =
     new DpopNonceStore {
 
       // Nimbus's Nonce is 256 bits of SecureRandom, base64url.
       def mint: Task[DpopNonce] =
         ZIO.succeed(new Nonce().getValue).flatMap { value =>
-          pool
+          postgresPool
             .run(
               sql"""INSERT INTO auth.dpop_nonces (nonce, expires_at)
                     VALUES ($value, now() + ${lifetime.toMillis} * interval '1 millisecond')""".update
@@ -128,7 +135,7 @@ object PostgresStores {
         }
 
       def consume(presented: String): Task[Boolean] =
-        pool.run(
+        postgresPool.run(
           sql"""DELETE FROM auth.dpop_nonces
                 WHERE nonce = $presented AND expires_at > now()""".update.run() == 1
         )
@@ -146,9 +153,9 @@ object PostgresStores {
     * Deletes every expired row, a batch at a time. A failure is logged and the next round tries
     * again: expired rows are already ignored by every read, so a missed sweep costs space only.
     */
-  private[postgres] def sweep(pool: PostgresPool, batch: Int): UIO[Unit] =
+  private[postgres] def sweep(postgresPool: PostgresPool, batch: Int): UIO[Unit] =
     ZIO.foreachDiscard(Expiring.values)(expiring =>
-      pool
+      postgresPool
         .run(deleteBatch(expiring, batch))
         .repeatWhile(_ >= batch)
         .catchAllCause(cause =>

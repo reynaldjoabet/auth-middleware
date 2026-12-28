@@ -35,7 +35,7 @@ class ValidatorLifecycleSpec extends CatsEffectSuite {
 
   test("cache hits and misses are recorded for the lookups metric") {
     AuthTelemetry.otel[IO](Meter.noop[IO]).use { telemetry =>
-      val validator = AccessTokenValidator.withKeySource[IO](
+      val accessTokenValidator = AccessTokenValidator.withKeySource[IO](
         config,
         keySource,
         AuthEvents.noop[IO],
@@ -44,12 +44,13 @@ class ValidatorLifecycleSpec extends CatsEffectSuite {
         telemetry
       )
       val token = sign(claims())
-      (validator.validate(token) *> validator.validate(token) *> validator.validate(token)).map {
-        _ =>
-          val stats = telemetry.verifiedTokenCacheStats
-            .getOrElse(fail("otel telemetry must expose cache stats"))
-            .snapshot()
-          assertEquals((stats.missCount, stats.hitCount), (1L, 2L))
+      (accessTokenValidator.validate(token) *> accessTokenValidator.validate(
+        token
+      ) *> accessTokenValidator.validate(token)).map { _ =>
+        val stats = telemetry.verifiedTokenCacheStats
+          .getOrElse(fail("otel telemetry must expose cache stats"))
+          .snapshot()
+        assertEquals((stats.missCount, stats.hitCount), (1L, 2L))
       }
     }
   }

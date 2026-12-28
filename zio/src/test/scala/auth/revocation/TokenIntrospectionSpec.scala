@@ -32,7 +32,7 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
     */
   private def introspection(
       answer: UIO[Response],
-      client: IntrospectionClient = secret,
+      introspectionClient: IntrospectionClient = secret,
       signed: Boolean = false,
       cacheTtl: FiniteDuration = FiniteDuration(1, "minutes"),
       timeout: Duration = 20.seconds
@@ -52,12 +52,12 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
                  } yield response).orDie
                })
              )
-      http <- TestServer.client(timeout, 10_000)
-      made <- TokenIntrospection.make(
-                http,
+      httpClient <- TestServer.client(timeout, 10_000)
+      made       <- TokenIntrospection.make(
+                httpClient,
                 url / "introspect",
                 new IntrospectionExchange(
-                  client,
+                  introspectionClient,
                   Option.when(signed)(JwtIntrospectionResponse(issuer, Set(audience), keySource))
                 ),
                 cacheTtl
@@ -137,11 +137,11 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
       for {
         (asked, received) <- introspection(active)
         _                 <- asked.check("the-token")
-        request           <- received.get.map(_.head)
+        firstReceived     <- received.get.map(_.head)
       } yield assertTrue(
         // base64("rs-client:s3cret")
-        request.headers.get("authorization").contains("Basic cnMtY2xpZW50OnMzY3JldA=="),
-        request.form == Map("token" -> "the-token", "token_type_hint" -> "access_token")
+        firstReceived.headers.get("authorization").contains("Basic cnMtY2xpZW50OnMzY3JldA=="),
+        firstReceived.form == Map("token" -> "the-token", "token_type_hint" -> "access_token")
       )
     },
     test("authenticates with a new signed assertion each time, and no secret") {
@@ -170,14 +170,14 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
             up.getAndSet(true)
               .flatMap(if (_) active else ZIO.succeed(Response.internalServerError))
           )
-        failed <- asked.check("t")
-        first  <- asked.check("t")
-        second <- asked.check("t")
-        calls  <- received.get
+        failed                    <- asked.check("t")
+        firstIntrospectionResult  <- asked.check("t")
+        secondIntrospectionResult <- asked.check("t")
+        calls                     <- received.get
       } yield assertTrue(
         failed == IntrospectionResult.Unavailable,
-        first == IntrospectionResult.Active,
-        second == IntrospectionResult.Active,
+        firstIntrospectionResult == IntrospectionResult.Active,
+        secondIntrospectionResult == IntrospectionResult.Active,
         calls.size == 2
       )
     },
@@ -195,10 +195,13 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
                case Fiber.Status.Suspended(_, _, _) => true
                case _                               => false
              })
-        _       <- release.succeed(())
-        results <- ZIO.foreach(waiting)(_.join)
-        calls   <- received.get
-      } yield assertTrue(results.forall(_ == IntrospectionResult.Active), calls.size == 1)
+        _                    <- release.succeed(())
+        introspectionResults <- ZIO.foreach(waiting)(_.join)
+        calls                <- received.get
+      } yield assertTrue(
+        introspectionResults.forall(_ == IntrospectionResult.Active),
+        calls.size == 1
+      )
     },
     test("when the request that makes the call is cancelled, the others are told") {
       for {
@@ -210,9 +213,9 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
                case Fiber.Status.Suspended(_, _, _) => true
                case _                               => false
              }
-        _      <- first.interrupt
-        result <- second.join
-      } yield assertTrue(result == IntrospectionResult.Unavailable)
+        _                   <- first.interrupt
+        introspectionResult <- second.join
+      } yield assertTrue(introspectionResult == IntrospectionResult.Unavailable)
     },
     signed("valid", signedAnswer(), IntrospectionResult.Active),
     signed("plain JSON instead", active, IntrospectionResult.Unavailable),
@@ -234,15 +237,15 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
         IntrospectionResult.Active      -> None,
         IntrospectionResult.Inactive    -> Some(AuthError.InvalidToken.Revoked),
         IntrospectionResult.Unavailable -> Some(AuthError.ValidationUnavailable)
-      ).map { (result, refusal) =>
-        test(s"$result: ${refusal.fold("accepted")(outcomeCode)}") {
+      ).map { (introspectionResult, authError) =>
+        test(s"$introspectionResult: ${authError.fold("accepted")(outcomeCode)}") {
           new AccessTokenValidator(
             config,
             keySource,
             TokenDenylist.none,
             new AuthEvents(),
-            Some(_ => ZIO.succeed(result))
-          ).validate(sign(claims())).map(answer => assertTrue(answer.left.toOption == refusal))
+            Some(_ => ZIO.succeed(introspectionResult))
+          ).validate(sign(claims())).map(answer => assertTrue(answer.left.toOption == authError))
         }
       }*
     )

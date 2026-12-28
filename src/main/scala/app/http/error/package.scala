@@ -23,9 +23,9 @@ object ToProblemDetails {
     */
   given ToProblemDetails[AppError] {
 
-    extension (error: AppError) {
+    extension (appError: AppError) {
 
-      def toProblemDetails: ProblemDetails = error match {
+      def toProblemDetails: ProblemDetails = appError match {
         case AppError.NotFound(resource, id) =>
           ProblemDetails(
             "about:blank",

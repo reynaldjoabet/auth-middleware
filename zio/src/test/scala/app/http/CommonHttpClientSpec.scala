@@ -64,12 +64,12 @@ object CommonHttpClientSpec extends ZIOSpecDefault {
       // gets through, which leaves the certificate as the reason.
       val requests = new AtomicInteger(0)
       for {
-        url       <- selfSignedServer(requests)
-        client    <- TestServer.client(20.seconds, 1000)
-        result    <- client.send(Request.get(url)).either
-        reached    = requests.get
-        accepting <- Client.default.build.map(_.get[Client])
-        accepted  <- ZIO.scoped(accepting(Request.get(url)).map(_.status.code))
+        url        <- selfSignedServer(requests)
+        httpClient <- TestServer.client(20.seconds, 1000)
+        result     <- httpClient.send(Request.get(url)).either
+        reached     = requests.get
+        accepting  <- Client.default.build.map(_.get[Client])
+        accepted   <- ZIO.scoped(accepting(Request.get(url)).map(_.status.code))
       } yield assertTrue(
         result.left.toOption.exists {
           case Failure.NoAnswer(_) => true
@@ -87,9 +87,9 @@ object CommonHttpClientSpec extends ZIOSpecDefault {
                    Method.GET / "long" -> handler(Response.text("a" * 1001))
                  )
                )
-        client <- TestServer.client(20.seconds, 1000)
-        fits   <- client.send(Request.get(url / "fits"))
-        long   <- client.send(Request.get(url / "long")).either
+        httpClient <- TestServer.client(20.seconds, 1000)
+        fits       <- httpClient.send(Request.get(url / "fits"))
+        long       <- httpClient.send(Request.get(url / "long")).either
       } yield assertTrue(fits.body.length == 1000, long == Left(Failure.TooLarge))
     },
     test("gives up at the time limit") {
@@ -98,9 +98,9 @@ object CommonHttpClientSpec extends ZIOSpecDefault {
         url   <- TestServer.start(
                  Routes(Method.GET / "" -> handler(asked.succeed(()) *> ZIO.never))
                )
-        client  <- TestServer.client(3.seconds, 1000)
-        result  <- client.send(Request.get(url)).either
-        reached <- asked.isDone
+        httpClient <- TestServer.client(3.seconds, 1000)
+        result     <- httpClient.send(Request.get(url)).either
+        reached    <- asked.isDone
       } yield assertTrue(result == Left(Failure.TimedOut), reached)
     },
     test("doesn't follow a redirect") {
@@ -114,9 +114,9 @@ object CommonHttpClientSpec extends ZIOSpecDefault {
                      handler(followed.succeed(()).as(Response.ok))
                  )
                )
-        client <- TestServer.client(20.seconds, 1000)
-        answer <- client.send(Request.get(url))
-        moved  <- followed.isDone
+        httpClient <- TestServer.client(20.seconds, 1000)
+        answer     <- httpClient.send(Request.get(url))
+        moved      <- followed.isDone
       } yield assertTrue(answer.status.isRedirection, !moved)
     }
   ) @@ TestAspect.withLiveClock

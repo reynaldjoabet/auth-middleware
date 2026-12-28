@@ -32,14 +32,14 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
     def consume(presented: String): Task[Boolean] = ZIO.fail(new TimeoutException("stalled"))
   }
 
-  private def routes(nonces: DpopNonceValidator): UIO[Routes[Any, Response]] = {
-    val events = new AuthEvents()
+  private def routes(dpopNonceValidator: DpopNonceValidator): UIO[Routes[Any, Response]] = {
+    val authEvents = new AuthEvents()
     for {
-      spent <- DpopJtiStore.inMemory
-      dpop  <- DpopVerifier.make(DpopConfig(), spent, Some(nonces), events)
+      dpopJtiStore <- DpopJtiStore.inMemory
+      dpop         <- DpopVerifier.make(DpopConfig(), dpopJtiStore, Some(dpopNonceValidator), authEvents)
     } yield new AccessTokenAuth(
-      new AccessTokenValidator(config, keySource, TokenDenylist.none, events),
-      events,
+      new AccessTokenValidator(config, keySource, TokenDenylist.none, authEvents),
+      authEvents,
       dpop = Some(dpop)
     ).middleware(
       Routes(
@@ -107,30 +107,31 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
       } yield assertTrue(answered.status.code == 200, nonceOf(answered).isEmpty)
     },
     test("stateless: valid until the lifetime has passed, on any node with the key") {
-      val key   = StatelessNonces.randomKey()
-      val one   = DpopNonceValidator.stateless(new StatelessNonces(key, lifetime = FiveMinutes))
-      val other = DpopNonceValidator.stateless(
+      val key                   = StatelessNonces.randomKey()
+      val oneDpopNonceValidator =
+        DpopNonceValidator.stateless(new StatelessNonces(key, lifetime = FiveMinutes))
+      val otherDpopNonceValidator = DpopNonceValidator.stateless(
         new StatelessNonces(StatelessNonces.randomKey(), List(key), lifetime = FiveMinutes)
       )
       for {
-        nonce <- one.createNonce.map(n => Some(n.value: String))
+        nonce <- oneDpopNonceValidator.createNonce.map(n => Some(n.value: String))
         _     <- TestClock.adjust(5.minutes)
-        last  <- other.validateNonce(nonce)
+        last  <- otherDpopNonceValidator.validateNonce(nonce)
         _     <- TestClock.adjust(1.second)
-        late  <- other.validateNonce(nonce)
+        late  <- otherDpopNonceValidator.validateNonce(nonce)
       } yield assertTrue(
         last == NonceValidationResult.Valid,
         late == NonceValidationResult.Invalid
       )
     },
     test("stateless: an active client gets a new nonce from half the lifetime, and no challenge") {
-      val nonces = DpopNonceValidator.stateless(
+      val dpopNonceValidator = DpopNonceValidator.stateless(
         new StatelessNonces(StatelessNonces.randomKey(), lifetime = FiveMinutes)
       )
       for {
         // The proofs are dated with the system clock, so only the nonce ages here.
-        app     <- routes(nonces)
-        nonce   <- nonces.createNonce.map(n => Some(n.value: String))
+        app     <- routes(dpopNonceValidator)
+        nonce   <- dpopNonceValidator.createNonce.map(n => Some(n.value: String))
         _       <- TestClock.adjust(149.seconds)
         before  <- call(app, nonce)
         _       <- TestClock.adjust(1.second)

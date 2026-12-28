@@ -66,10 +66,10 @@ import auth.revocation.{SubjectRevocations, TokenDenylist, TokenIntrospection}
 trait AuthTelemetry[F[_]] {
 
   def instrumentValidator(
-      validator: AccessTokenValidator[F]
+      accessTokenValidator: AccessTokenValidator[F]
   ): AccessTokenValidator[F]
 
-  def instrumentDenylist(denylist: TokenDenylist[F]): TokenDenylist[F]
+  def instrumentDenylist(tokenDenylist: TokenDenylist[F]): TokenDenylist[F]
 
   def instrumentIntrospection(
       introspection: TokenIntrospection[F]
@@ -105,12 +105,12 @@ object AuthTelemetry {
   def noop[F[_]]: AuthTelemetry[F] = new AuthTelemetry[F] {
 
     def instrumentValidator(
-        validator: AccessTokenValidator[F]
+        accessTokenValidator: AccessTokenValidator[F]
     ): AccessTokenValidator[F] =
-      validator
+      accessTokenValidator
 
-    def instrumentDenylist(denylist: TokenDenylist[F]): TokenDenylist[F] =
-      denylist
+    def instrumentDenylist(tokenDenylist: TokenDenylist[F]): TokenDenylist[F] =
+      tokenDenylist
 
     def instrumentIntrospection(
         introspection: TokenIntrospection[F]
@@ -225,13 +225,13 @@ object AuthTelemetry {
     val verifiedTokenCacheStats: Option[StatsCounter] = Some(cacheStats)
 
     def instrumentValidator(
-        validator: AccessTokenValidator[F]
+        accessTokenValidator: AccessTokenValidator[F]
     ): AccessTokenValidator[F] =
       new AccessTokenValidator[F] {
 
         def validate(token: String): F[Either[AuthError, AuthContext]] =
           Tracer[F].spanBuilder("auth.validate_token").build.use { span =>
-            Clock[F].timed(validator.validate(token)).flatMap { case (elapsed, result) =>
+            Clock[F].timed(accessTokenValidator.validate(token)).flatMap { case (elapsed, result) =>
               val attribute = Attribute(
                 "auth.outcome",
                 result.fold(outcomeCode, _ => "success")
@@ -255,28 +255,29 @@ object AuthTelemetry {
           }
       }
 
-    def instrumentDenylist(denylist: TokenDenylist[F]): TokenDenylist[F] =
+    def instrumentDenylist(tokenDenylist: TokenDenylist[F]): TokenDenylist[F] =
       new TokenDenylist[F] {
 
-        override def subjects: Option[SubjectRevocations[F]] = denylist.subjects
+        override def subjects: Option[SubjectRevocations[F]] = tokenDenylist.subjects
 
         def isRevoked(tokenId: String): F[Boolean] =
           Tracer[F].spanBuilder("auth.denylist.check").build.use { span =>
             // `attempt` observes a store failure without changing it: the
             // error is re-raised untouched, exactly as the caller saw it
             // before this decorator existed.
-            Clock[F].timed(denylist.isRevoked(tokenId).attempt).flatMap { case (elapsed, outcome) =>
-              val attribute = Attribute(
-                "auth.denylist.outcome",
-                outcome.fold(
-                  _ => "error",
-                  revoked => if (revoked) "revoked" else "allowed"
+            Clock[F].timed(tokenDenylist.isRevoked(tokenId).attempt).flatMap {
+              case (elapsed, outcome) =>
+                val attribute = Attribute(
+                  "auth.denylist.outcome",
+                  outcome.fold(
+                    _ => "error",
+                    revoked => if (revoked) "revoked" else "allowed"
+                  )
                 )
-              )
-              denylistDuration.record(seconds(elapsed), attribute) *>
-                span.addAttribute(attribute) *>
-                span.setStatus(StatusCode.Error).whenA(outcome.isLeft) *>
-                Async[F].fromEither(outcome)
+                denylistDuration.record(seconds(elapsed), attribute) *>
+                  span.addAttribute(attribute) *>
+                  span.setStatus(StatusCode.Error).whenA(outcome.isLeft) *>
+                  Async[F].fromEither(outcome)
             }
           }
       }
@@ -288,23 +289,24 @@ object AuthTelemetry {
 
         def check(rawToken: String): F[TokenIntrospection.Result] =
           Tracer[F].spanBuilder("auth.introspection.check").build.use { span =>
-            Clock[F].timed(introspection.check(rawToken)).flatMap { case (elapsed, result) =>
-              val attribute = Attribute(
-                "auth.introspection.result",
-                result match {
-                  case TokenIntrospection.Result.Active      => "active"
-                  case TokenIntrospection.Result.Inactive    => "inactive"
-                  case TokenIntrospection.Result.Unavailable => "unavailable"
-                }
-              )
-              introspectionDuration.record(seconds(elapsed), attribute) *>
-                span.addAttribute(attribute) *>
-                span
-                  .setStatus(StatusCode.Error)
-                  .whenA(
-                    result == TokenIntrospection.Result.Unavailable
-                  )
-                  .as(result)
+            Clock[F].timed(introspection.check(rawToken)).flatMap {
+              case (elapsed, introspectionResult) =>
+                val attribute = Attribute(
+                  "auth.introspection.result",
+                  introspectionResult match {
+                    case TokenIntrospection.Result.Active      => "active"
+                    case TokenIntrospection.Result.Inactive    => "inactive"
+                    case TokenIntrospection.Result.Unavailable => "unavailable"
+                  }
+                )
+                introspectionDuration.record(seconds(elapsed), attribute) *>
+                  span.addAttribute(attribute) *>
+                  span
+                    .setStatus(StatusCode.Error)
+                    .whenA(
+                      introspectionResult == TokenIntrospection.Result.Unavailable
+                    )
+                    .as(introspectionResult)
             }
           }
       }

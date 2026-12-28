@@ -23,20 +23,20 @@ object Database {
       )
 
   def pool[F[_]](
-      config: DbConfig
+      dbConfig: DbConfig
   )(using F: Sync[F]): Resource[F, HikariDataSource] =
     Resource.fromAutoCloseable(
       F.blocking {
         val poolConfig = new HikariConfig()
         poolConfig.setPoolName("auth-pool")
-        poolConfig.setJdbcUrl(config.jdbcUrl)
-        poolConfig.setUsername(config.user)
-        poolConfig.setPassword(config.password.value)
-        poolConfig.setMaximumPoolSize(config.maxPoolSize)
-        poolConfig.setMinimumIdle(config.maxPoolSize)
-        poolConfig.setConnectionTimeout(config.connectTimeout.toMillis)
-        poolConfig.setMaxLifetime(config.maxLifetime.toMillis)
-        poolConfig.setLeakDetectionThreshold(config.leakDetectionThreshold.toMillis)
+        poolConfig.setJdbcUrl(dbConfig.jdbcUrl)
+        poolConfig.setUsername(dbConfig.user)
+        poolConfig.setPassword(dbConfig.password.value)
+        poolConfig.setMaximumPoolSize(dbConfig.maxPoolSize)
+        poolConfig.setMinimumIdle(dbConfig.maxPoolSize)
+        poolConfig.setConnectionTimeout(dbConfig.connectTimeout.toMillis)
+        poolConfig.setMaxLifetime(dbConfig.maxLifetime.toMillis)
+        poolConfig.setLeakDetectionThreshold(dbConfig.leakDetectionThreshold.toMillis)
         poolConfig.setKeepaliveTime(120_000L)
         // An ALTER TABLE that waits for a long query makes every later query on
         // that table wait behind it. Give up instead: a migration that can't get

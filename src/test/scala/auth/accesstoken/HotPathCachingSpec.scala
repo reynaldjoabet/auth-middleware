@@ -51,10 +51,11 @@ class HotPathCachingSpec extends CatsEffectSuite {
 
   private def validator(
       keys: JWKSource[SecurityContext],
-      denylist: TokenDenylist[IO] = TokenDenylist.none[IO],
-      settings: AccessTokenConfig = config
+      tokenDenylist: TokenDenylist[IO] = TokenDenylist.none[IO],
+      accessTokenConfig: AccessTokenConfig = config
   ): AccessTokenValidator[IO] =
-    AccessTokenValidator.withKeySource[IO](settings, keys, AuthEvents.noop[IO], denylist)
+    AccessTokenValidator
+      .withKeySource[IO](accessTokenConfig, keys, AuthEvents.noop[IO], tokenDenylist)
 
   test("a reused token is verified once, then served from the cache") {
     val keys           = new CountingKeySource
@@ -72,8 +73,9 @@ class HotPathCachingSpec extends CatsEffectSuite {
 
   test("verifiedTokenCacheMaxEntries = 0 verifies every time") {
     val keys           = new CountingKeySource
-    val tokenValidator = validator(keys, settings = config.copy(verifiedTokenCacheMaxEntries = 0L))
-    val token          = sign(claims())
+    val tokenValidator =
+      validator(keys, accessTokenConfig = config.copy(verifiedTokenCacheMaxEntries = 0L))
+    val token = sign(claims())
     (tokenValidator.validate(token) *> tokenValidator.validate(token)).map(_ =>
       assertEquals(keys.calls.get, 2)
     )
@@ -94,12 +96,12 @@ class HotPathCachingSpec extends CatsEffectSuite {
   }
 
   test("the denylist still runs on a cache hit: revocation is not bypassed") {
-    val denylist       = new MutableDenylist
-    val tokenValidator = validator(new CountingKeySource, denylist)
-    val token          = sign(claims(jti = Some("jti-revoke-me")))
+    val mutableDenylist = new MutableDenylist
+    val tokenValidator  = validator(new CountingKeySource, mutableDenylist)
+    val token           = sign(claims(jti = Some("jti-revoke-me")))
     for {
       before <- tokenValidator.validate(token)
-      _       = denylist.revoked = Set("jti-revoke-me")
+      _       = mutableDenylist.revoked = Set("jti-revoke-me")
       after  <- tokenValidator.validate(token)
     } yield {
       assert(before.isRight, before)
@@ -118,23 +120,23 @@ class HotPathCachingSpec extends CatsEffectSuite {
   }
 
   test("TokenDenylist.cached reuses an answer within its ttl") {
-    val underlying = new MutableDenylist
+    val underlyingMutableDenylist = new MutableDenylist
     for {
-      cached <- TokenDenylist.cached(underlying, ttl = 1.minute, maxEntries = 100L)
+      cached <- TokenDenylist.cached(underlyingMutableDenylist, ttl = 1.minute, maxEntries = 100L)
       first  <- cached.isRevoked("jti-1")
       second <- cached.isRevoked("jti-1")
     } yield {
       assertEquals((first, second), (false, false))
-      assertEquals(underlying.calls.get, 1)
+      assertEquals(underlyingMutableDenylist.calls.get, 1)
     }
   }
 
   test("TokenDenylist.cached asks again once the ttl has passed") {
-    val underlying = new MutableDenylist
+    val underlyingMutableDenylist = new MutableDenylist
     for {
-      cached <- TokenDenylist.cached(underlying, ttl = 50.millis, maxEntries = 100L)
+      cached <- TokenDenylist.cached(underlyingMutableDenylist, ttl = 50.millis, maxEntries = 100L)
       before <- cached.isRevoked("jti-1")
-      _       = underlying.revoked = Set("jti-1")
+      _       = underlyingMutableDenylist.revoked = Set("jti-1")
       _      <- IO.sleep(100.millis)
       after  <- cached.isRevoked("jti-1")
     } yield assertEquals((before, after), (false, true))

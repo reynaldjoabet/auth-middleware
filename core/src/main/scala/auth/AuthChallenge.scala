@@ -22,13 +22,13 @@ object AuthChallenge {
     * @param dpopAlgs
     *   space-separated DPoP proof algorithms, when DPoP is enabled; advertised in the challenges
     */
-  def of(error: AuthError, realm: String, dpopAlgs: Option[String]): AuthChallenge = {
+  def of(authError: AuthError, realm: String, dpopAlgs: Option[String]): AuthChallenge = {
     def bearer(params: String): String               = s"""Bearer realm="$realm"$params"""
     def withDpopChallenge(challenge: String): String =
       (challenge :: dpopAlgs.map(a => s"""DPoP algs="$a"""").toList).mkString(", ")
     val algsParam = dpopAlgs.fold("")(a => s""", algs="$a"""")
 
-    error match {
+    authError match {
       case AuthError.MissingToken =>
         challenge(401, withDpopChallenge(bearer("")), body = None)
       case AuthError.InvalidRequest(reason) =>
@@ -52,13 +52,15 @@ object AuthChallenge {
       case AuthError.UseDpopNonce(nonce) =>
         // RFC 9449 §8-9: hand the client a fresh DPoP-Nonce to echo in the
         // `nonce` claim of its next proof. Not a hard failure — a challenge.
-        val description = "a DPoP proof carrying a server-provided nonce is required"
-        val refusal           = challenge(
+        val description   = "a DPoP proof carrying a server-provided nonce is required"
+        val authChallenge = challenge(
           401,
           s"""DPoP realm="$realm"$algsParam, error="use_dpop_nonce", error_description="$description"""",
           body = Some(("use_dpop_nonce", description))
         )
-        refusal.copy(headers = refusal.headers :+ ("DPoP-Nonce" -> (nonce.value: String)))
+        authChallenge.copy(headers =
+          authChallenge.headers :+ ("DPoP-Nonce" -> (nonce.value: String))
+        )
       case AuthError.AccessDenied =>
         // Nothing the client can request would change the answer, so no
         // WWW-Authenticate: the response is a plain refusal.

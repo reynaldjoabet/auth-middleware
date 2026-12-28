@@ -112,7 +112,8 @@ object StoreThroughput extends IOApp {
       PostgresStores.resource[IO](databaseConfig, pgSettings.copy(maxBatch = maxBatch.refineUnsafe))
 
     // Admin session: toggles UNLOGGED and empties the tables between runs.
-    val admin = PostgresStores.session[IO](databaseConfig, pgSettings.copy(commandTimeout = 30.seconds))
+    val admin =
+      PostgresStores.session[IO](databaseConfig, pgSettings.copy(commandTimeout = 30.seconds))
 
     def setLogged(logged: Boolean): IO[Unit] = {
       val mode = if (logged) "LOGGED" else "UNLOGGED"
@@ -134,16 +135,16 @@ object StoreThroughput extends IOApp {
 
     val revokedJtis = Vector.fill(1000)(UUID.randomUUID().toString)
 
-    def operations(stores: SharedStores[IO]): List[(String, IO[Unit])] = {
-      val nonces = stores.nonces(5.minutes)
+    def operations(sharedStores: SharedStores[IO]): List[(String, IO[Unit])] = {
+      val dpopNonceStore = sharedStores.nonces(5.minutes)
       List(
         "check" -> IO {
           val random = java.util.concurrent.ThreadLocalRandom.current()
           if (random.nextInt(10) == 0) revokedJtis(random.nextInt(revokedJtis.size))
           else UUID.randomUUID().toString
-        }.flatMap(stores.denylist.isRevoked(_).void),
-        "spend" -> stores.jtis.markUsed(UUID.randomUUID().toString, 60.seconds).void,
-        "nonce" -> nonces.mint.flatMap(n => nonces.consume(n.value)).void
+        }.flatMap(sharedStores.denylist.isRevoked(_).void),
+        "spend" -> sharedStores.jtis.markUsed(UUID.randomUUID().toString, 60.seconds).void,
+        "nonce" -> dpopNonceStore.mint.flatMap(n => dpopNonceStore.consume(n.value)).void
       )
     }
 
@@ -166,8 +167,8 @@ object StoreThroughput extends IOApp {
     } yield cats.effect.ExitCode.Success
   }
 
-  private def revoke(stores: SharedStores[IO], jti: String): IO[Unit] =
-    stores.denylist match {
+  private def revoke(sharedStores: SharedStores[IO], jti: String): IO[Unit] =
+    sharedStores.denylist match {
       case d: RedisTokenDenylist[IO @unchecked]                   => d.revoke(jti, 1.hour)
       case d: PostgresStores.PostgresTokenDenylist[IO @unchecked] => d.revoke(jti, 1.hour)
       case _                                                      => IO.unit
@@ -190,7 +191,8 @@ object StoreThroughput extends IOApp {
                           call.attempt.flatMap { outcome =>
                             IO.monotonic.flatMap { t1 =>
                               val took = (t1 - started).toNanos
-                              if (outcome.isRight) loop(took :: latencies, errors) else loop(latencies, errors + 1)
+                              if (outcome.isRight) loop(took :: latencies, errors)
+                              else loop(latencies, errors + 1)
                             }
                           }
                       }
@@ -200,7 +202,7 @@ object StoreThroughput extends IOApp {
       client1 <- IO(processCpuSeconds)
       server1 <- serverCpuSeconds
     } yield {
-      val latencies      = perFiber.flatMap(_._1).toArray.sorted
+      val latencies                    = perFiber.flatMap(_._1).toArray.sorted
       def percentile(fraction: Double) =
         if (latencies.isEmpty) 0.0 else latencies(((latencies.length - 1) * fraction).toInt) / 1e6
       Result(

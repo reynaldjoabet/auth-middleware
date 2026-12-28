@@ -141,11 +141,11 @@ object AccessEvaluator {
   }
 
   /**
-    * An AuthZEN PDP over `client`, with decisions cached per `config.cacheTtl`.
+    * An AuthZEN PDP over `client`, with decisions cached per `pdpConfig.cacheTtl`.
     */
-  def authZen[F[_]: Async](config: PdpConfig, client: Client[F]): F[AccessEvaluator[F]] = {
-    val url  = config.endpoint.addPath("access/v1/evaluation")
-    val auth = config.bearerToken.map(t => Authorization(Token(AuthScheme.Bearer, t)))
+  def authZen[F[_]: Async](pdpConfig: PdpConfig, client: Client[F]): F[AccessEvaluator[F]] = {
+    val url  = pdpConfig.endpoint.addPath("access/v1/evaluation")
+    val auth = pdpConfig.bearerToken.map(t => Authorization(Token(AuthScheme.Bearer, t)))
 
     val remote = new AccessEvaluator[F] {
       def evaluate(request: AuthZen.Request): F[Boolean] =
@@ -155,18 +155,18 @@ object AccessEvaluator {
               .withEntity(request.asJson)
           )(using jsonOf[F, AuthZen.Decision])
           .map(_.decision)
-          .timeout(config.requestTimeout)
+          .timeout(pdpConfig.requestTimeout)
     }
 
-    if (config.cacheTtl <= Duration.Zero) remote.pure[F]
-    else cached(remote, config.cacheTtl, config.cacheMaxEntries)
+    if (pdpConfig.cacheTtl <= Duration.Zero) remote.pure[F]
+    else cached(remote, pdpConfig.cacheTtl, pdpConfig.cacheMaxEntries)
   }
 
   /**
     * Reuses each decision for `ttl`. Errors are not cached, so a PDP blip does not outlive itself.
     */
   def cached[F[_]: Sync](
-      underlying: AccessEvaluator[F],
+      underlyingAccessEvaluator: AccessEvaluator[F],
       ttl: FiniteDuration,
       maxEntries: Long
   ): F[AccessEvaluator[F]] =
@@ -182,7 +182,7 @@ object AccessEvaluator {
           Sync[F].delay(Option(decisions.getIfPresent(request))).flatMap {
             case Some(decision) => (decision: Boolean).pure[F]
             case None           =>
-              underlying
+              underlyingAccessEvaluator
                 .evaluate(request)
                 .flatTap(decision => Sync[F].delay(decisions.put(request, decision)))
           }

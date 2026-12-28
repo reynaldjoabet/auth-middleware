@@ -50,10 +50,10 @@ final class AsyncLogWriter(underlying: Writer, capacity: Int = 65_536) extends W
   override def dispose(): Unit = {
     drainer.interrupt()
     drainer.join(1_000L)
-    var next = queue.poll(0L, TimeUnit.MILLISECONDS)
-    while (next != null) {
-      writeOne(next)
-      next = queue.poll(0L, TimeUnit.MILLISECONDS)
+    var nextEntry = queue.poll(0L, TimeUnit.MILLISECONDS)
+    while (nextEntry != null) {
+      writeOne(nextEntry)
+      nextEntry = queue.poll(0L, TimeUnit.MILLISECONDS)
     }
   }
 

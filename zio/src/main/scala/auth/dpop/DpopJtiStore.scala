@@ -27,8 +27,8 @@ object DpopJtiStore {
     */
   val inMemory: UIO[DpopJtiStore] =
     ZIO.succeed {
-      val spent = new SpentJtis
-      (key, retention) => ZIO.succeed(spent.markUsed(key, retention))
+      val spentJtis = new SpentJtis
+      (key, retention) => ZIO.succeed(spentJtis.markUsed(key, retention))
     }
 
 }

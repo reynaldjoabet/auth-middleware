@@ -56,60 +56,64 @@ object KafkaInvalidations {
   private val ReplayMargin = 5.minutes
 
   def resource[F[_]: Async](
-      settings: KafkaInvalidationSettings
+      kafkaInvalidationSettings: KafkaInvalidationSettings
   ): Resource[F, InvalidationStore[F]] =
     for {
-      store <- Resource.eval(
-                 InvalidationStore[F](settings.maxTokenLifetime, settings.maxStaleness)
-               )
-      _ <- follow(store, settings).background
-    } yield store
+      invalidationStore <- Resource.eval(
+                             InvalidationStore[F](
+                               kafkaInvalidationSettings.maxTokenLifetime,
+                               kafkaInvalidationSettings.maxStaleness
+                             )
+                           )
+      _ <- follow(invalidationStore, kafkaInvalidationSettings).background
+    } yield invalidationStore
 
   private def consumerSettings[F[_]: Async](
-      settings: KafkaInvalidationSettings
+      kafkaInvalidationSettings: KafkaInvalidationSettings
   ): ConsumerSettings[F, Option[String], Option[String]] =
     ConsumerSettings(
       Deserializer.string[F].option,
       Deserializer.string[F].option
-    ).withBootstrapServers(settings.bootstrapServers)
+    ).withBootstrapServers(kafkaInvalidationSettings.bootstrapServers)
       // A mistyped topic name must not quietly create an empty topic that
       // this node would then follow, report ready on, and never see a
       // revocation in. Missing, it keeps the node not ready and retrying.
       .withProperty("allow.auto.create.topics", "false")
-      .withProperties(settings.properties.view.mapValues(_.value).toMap)
+      .withProperties(kafkaInvalidationSettings.properties.view.mapValues(_.value).toMap)
       .withEnableAutoCommit(false)
       .withAutoOffsetReset(AutoOffsetReset.Earliest)
       .withClientId("auth-middleware-invalidations")
 
   // Runs until the resource is released, rebuilding the consumer after a failure.
   private def follow[F[_]: Async](
-      store: InvalidationStore[F],
-      settings: KafkaInvalidationSettings
+      invalidationStore: InvalidationStore[F],
+      kafkaInvalidationSettings: KafkaInvalidationSettings
   ): F[Unit] =
-    consume(store, settings).handleErrorWith { error =>
+    consume(invalidationStore, kafkaInvalidationSettings).handleErrorWith { error =>
       Async[F].delay(
         log.warn(
-          s"Invalidation consumer for ${settings.topic} failed; reconnecting in ${settings.retryBackoff}",
+          s"Invalidation consumer for ${kafkaInvalidationSettings.topic} failed; reconnecting in ${kafkaInvalidationSettings.retryBackoff}",
           error
         )
-      ) *> Async[F].sleep(settings.retryBackoff)
+      ) *> Async[F].sleep(kafkaInvalidationSettings.retryBackoff)
     }.foreverM
 
   private def consume[F[_]: Async](
-      store: InvalidationStore[F],
-      settings: KafkaInvalidationSettings
+      invalidationStore: InvalidationStore[F],
+      kafkaInvalidationSettings: KafkaInvalidationSettings
   ): F[Unit] =
-    KafkaConsumer.resource(consumerSettings[F](settings)).use { consumer =>
+    KafkaConsumer.resource(consumerSettings[F](kafkaInvalidationSettings)).use { consumer =>
       for {
         partitions <- consumer
-                        .partitionsFor(settings.topic)
+                        .partitionsFor(kafkaInvalidationSettings.topic)
                         .map(_.map(p => new TopicPartition(p.topic, p.partition)).toSet)
-        _ <- Async[F].raiseWhen(partitions.isEmpty)(
-               new IllegalStateException(s"topic ${settings.topic} has no partitions")
-             )
-        _   <- consumer.assign(settings.topic)
+        _ <-
+          Async[F].raiseWhen(partitions.isEmpty)(
+            new IllegalStateException(s"topic ${kafkaInvalidationSettings.topic} has no partitions")
+          )
+        _   <- consumer.assign(kafkaInvalidationSettings.topic)
         now <- Async[F].realTimeInstant
-        from = now.minusNanos((settings.maxTokenLifetime + ReplayMargin).toNanos)
+        from = now.minusNanos((kafkaInvalidationSettings.maxTokenLifetime + ReplayMargin).toNanos)
         // The first offset at or after `from` in each partition; a partition
         // with nothing that recent starts at its end. The ends come first: a
         // record published between the two lookups is then at or after its
@@ -126,15 +130,22 @@ object KafkaInvalidations {
                    .traverse(p => consumer.position(p).tupleLeft(p))
                    .map(_.toMap)
         applied <- Ref.of[F, Map[TopicPartition, Long]](start)
-        _       <- Async[F].delay(
-               log.info(
-                 s"Following ${settings.topic} (${partitions.size} partitions) from $from"
-               )
-             )
+        _       <-
+          Async[F].delay(
+            log.info(
+              s"Following ${kafkaInvalidationSettings.topic} (${partitions.size} partitions) from $from"
+            )
+          )
         _ <- consumer.records
                .evalMap { committable =>
                  val record = committable.record
-                 apply(store, record.value, record.topic, record.partition, record.offset) *>
+                 apply(
+                   invalidationStore,
+                   record.value,
+                   record.topic,
+                   record.partition,
+                   record.offset
+                 ) *>
                    applied.update(
                      _.updated(
                        new TopicPartition(record.topic, record.partition),
@@ -142,14 +153,22 @@ object KafkaInvalidations {
                      )
                    )
                }
-               .concurrently(freshness(consumer, partitions, applied, store, settings))
+               .concurrently(
+                 freshness(
+                   consumer,
+                   partitions,
+                   applied,
+                   invalidationStore,
+                   kafkaInvalidationSettings
+                 )
+               )
                .compile
                .drain
       } yield ()
     }
 
   private def apply[F[_]: Async](
-      store: InvalidationStore[F],
+      invalidationStore: InvalidationStore[F],
       value: Option[String],
       topic: String,
       partition: Int,
@@ -160,7 +179,7 @@ object KafkaInvalidations {
       case None       => Async[F].unit
       case Some(json) =>
         InvalidationCodec.decode(json) match {
-          case Right(invalidation) => store.apply(invalidation)
+          case Right(invalidation) => invalidationStore.apply(invalidation)
           case Left(error)         =>
             Async[F].delay(
               log.error(
@@ -178,8 +197,8 @@ object KafkaInvalidations {
       consumer: KafkaConsumer[F, ?, ?],
       partitions: Set[TopicPartition],
       applied: Ref[F, Map[TopicPartition, Long]],
-      store: InvalidationStore[F],
-      settings: KafkaInvalidationSettings
+      invalidationStore: InvalidationStore[F],
+      kafkaInvalidationSettings: KafkaInvalidationSettings
   ): Stream[F, Unit] = {
     val snapshot: F[(Instant, Map[TopicPartition, Long])] =
       // The time first: every record acknowledged before it is below these ends.
@@ -187,10 +206,10 @@ object KafkaInvalidations {
 
     Stream.eval(snapshot).flatMap { first =>
       Stream.unfoldEval(first) { case (asOf, ends) =>
-        Async[F].sleep(settings.freshnessCheckInterval) *>
+        Async[F].sleep(kafkaInvalidationSettings.freshnessCheckInterval) *>
           applied.get.flatMap { done =>
             val caughtUp = ends.forall((p, end) => done.getOrElse(p, 0L) >= end)
-            store.markFresh(asOf).whenA(caughtUp)
+            invalidationStore.markFresh(asOf).whenA(caughtUp)
           } *> snapshot.map(next => Some(((), next)))
       }
     }

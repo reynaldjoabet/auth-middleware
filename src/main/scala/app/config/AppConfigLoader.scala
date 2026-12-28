@@ -16,15 +16,15 @@ object AppConfigLoader {
         .at("app")
         .load[AppConfig]
         .leftMap(ConfigReaderException[AppConfig](_))
-    ).flatTap(config =>
+    ).flatTap(appConfig =>
       // Force every config-derived invariant at startup: AccessTokenConfig.require,
       // introspection completeness, and nonce key material decoding — a bad
       // value must fail the boot, not the first request that exercises it.
       F.delay {
-        val _ = config.auth.toAccessTokenConfig
-        val _ = config.auth.introspectionConfig
-        val _ = config.auth.dpop.nonce.decodedKey
-        val _ = config.auth.dpop.nonce.decodedPreviousKeys
+        val _ = appConfig.auth.toAccessTokenConfig
+        val _ = appConfig.auth.introspectionConfig
+        val _ = appConfig.auth.dpop.nonce.decodedKey
+        val _ = appConfig.auth.dpop.nonce.decodedPreviousKeys
       }.void
     )
 

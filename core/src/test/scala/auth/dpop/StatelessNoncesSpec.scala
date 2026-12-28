@@ -49,9 +49,10 @@ class StatelessNoncesSpec extends FunSuite {
   }
 
   test("a nonce made with a previous key is kept until half the lifetime too") {
-    val rotated = new StatelessNonces(StatelessNonces.randomKey(), List(key), lifetime = 5.minutes)
-    assertEquals(rotated.next(made, at(149)), None)
-    assert(rotated.next(made, at(150)).isDefined)
+    val rotatedStatelessNonces =
+      new StatelessNonces(StatelessNonces.randomKey(), List(key), lifetime = 5.minutes)
+    assertEquals(rotatedStatelessNonces.next(made, at(149)), None)
+    assert(rotatedStatelessNonces.next(made, at(150)).isDefined)
   }
 
 }

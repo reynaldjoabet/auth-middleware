@@ -71,11 +71,11 @@ class PostgresStoresSpec extends CatsEffectSuite {
   private val fixture = ResourceSuiteLocalFixture(
     "stores",
     for {
-      _        <- Database.pool[IO](config).evalTap(Database.migrate[IO](_))
-      pool     <- poolOf(settings.sessions, settings.commandTimeout)
-      stores   <- Stores.resource[IO](pool, settings)
-      unpadded <- Stores.resource[IO](pool, settings, retentionMargin = Duration.Zero)
-    } yield Fixture(pool, stores, unpadded)
+      _           <- Database.pool[IO](config).evalTap(Database.migrate[IO](_))
+      sessionPool <- poolOf(settings.sessions, settings.commandTimeout)
+      stores      <- Stores.resource[IO](sessionPool, settings)
+      unpadded    <- Stores.resource[IO](sessionPool, settings, retentionMargin = Duration.Zero)
+    } yield Fixture(sessionPool, stores, unpadded)
   )
 
   override def munitFixtures = List(fixture)
@@ -88,11 +88,11 @@ class PostgresStoresSpec extends CatsEffectSuite {
   // --- DPoP proof jtis ------------------------------------------------------
 
   test("a jti is spent once") {
-    val store = fixture().stores.jtis
-    val jti   = key()
+    val dpopJtiStore = fixture().stores.jtis
+    val jti          = key()
     for {
-      first  <- store.markUsed(jti, 1.minute)
-      second <- store.markUsed(jti, 1.minute)
+      first  <- dpopJtiStore.markUsed(jti, 1.minute)
+      second <- dpopJtiStore.markUsed(jti, 1.minute)
     } yield {
       assert(first)
       assert(!second)
@@ -100,21 +100,21 @@ class PostgresStoresSpec extends CatsEffectSuite {
   }
 
   test("of 32 concurrent spends of one jti, exactly one wins") {
-    val store = fixture().stores.jtis
-    val jti   = key()
+    val dpopJtiStore = fixture().stores.jtis
+    val jti          = key()
     List
-      .fill(32)(store.markUsed(jti, 1.minute))
+      .fill(32)(dpopJtiStore.markUsed(jti, 1.minute))
       .parSequence
       .map(results => assertEquals(results.count(identity), 1))
   }
 
   test("concurrent spends of many jtis, repeats included, each win exactly once") {
-    val store = fixture().stores.jtis
-    val jtis  = List.fill(200)(key())
+    val dpopJtiStore = fixture().stores.jtis
+    val jtis         = List.fill(200)(key())
     // Every jti three times, shuffled, so batches mix new keys and repeats.
     scala.util.Random
       .shuffle(jtis ++ jtis ++ jtis)
-      .parTraverse(jti => store.markUsed(jti, 1.minute).map(jti -> _))
+      .parTraverse(jti => dpopJtiStore.markUsed(jti, 1.minute).map(jti -> _))
       .map { results =>
         val wins = results.groupMapReduce(_._1)(r => if (r._2) 1 else 0)(_ + _)
         assertEquals(wins.values.toSet, Set(1))
@@ -122,13 +122,13 @@ class PostgresStoresSpec extends CatsEffectSuite {
   }
 
   test("an expired jti reads as unspent, before any sweep") {
-    val store = fixture().unpadded.jtis
-    val jti   = key()
+    val dpopJtiStore = fixture().unpadded.jtis
+    val jti          = key()
     for {
-      first <- store.markUsed(jti, 1.milli)
+      first <- dpopJtiStore.markUsed(jti, 1.milli)
       _     <- IO.sleep(50.millis)
-      again <- store.markUsed(jti, 1.minute)
-      after <- store.markUsed(jti, 1.minute)
+      again <- dpopJtiStore.markUsed(jti, 1.minute)
+      after <- dpopJtiStore.markUsed(jti, 1.minute)
     } yield {
       assert(first)
       assert(again, "an expired entry must not block a new spend")
@@ -139,15 +139,15 @@ class PostgresStoresSpec extends CatsEffectSuite {
   // --- revocation -----------------------------------------------------------
 
   test("a revoked token stays revoked until its expiry, then reads as not revoked") {
-    val denylist       = fixture().stores.denylist
-    val (live, lapsed) = (key(), key())
+    val postgresTokenDenylist = fixture().stores.denylist
+    val (live, lapsed)        = (key(), key())
     for {
-      before  <- denylist.isRevoked(live)
-      _       <- denylist.revoke(live, 1.minute)
-      _       <- denylist.revoke(lapsed, 1.milli)
+      before  <- postgresTokenDenylist.isRevoked(live)
+      _       <- postgresTokenDenylist.revoke(live, 1.minute)
+      _       <- postgresTokenDenylist.revoke(lapsed, 1.milli)
       _       <- IO.sleep(50.millis)
-      revoked <- denylist.isRevoked(live)
-      expired <- denylist.isRevoked(lapsed)
+      revoked <- postgresTokenDenylist.isRevoked(live)
+      expired <- postgresTokenDenylist.isRevoked(lapsed)
     } yield {
       assert(!before)
       assert(revoked)
@@ -156,36 +156,37 @@ class PostgresStoresSpec extends CatsEffectSuite {
   }
 
   test("revoking again never shortens a revocation") {
-    val denylist = fixture().stores.denylist
-    val jti      = key()
-    denylist.revoke(jti, 1.minute) *> denylist.revoke(jti, 1.milli) *> IO.sleep(50.millis) *>
-      denylist.isRevoked(jti).assert
+    val postgresTokenDenylist = fixture().stores.denylist
+    val jti                   = key()
+    postgresTokenDenylist.revoke(jti, 1.minute) *> postgresTokenDenylist.revoke(jti, 1.milli) *> IO
+      .sleep(50.millis) *>
+      postgresTokenDenylist.isRevoked(jti).assert
   }
 
   test("concurrent checks, batched together, each get their own token's answer") {
-    val denylist         = fixture().stores.denylist
-    val (revoked, clean) = (List.fill(50)(key()), List.fill(50)(key()))
+    val postgresTokenDenylist = fixture().stores.denylist
+    val (revoked, clean)      = (List.fill(50)(key()), List.fill(50)(key()))
     for {
-      _       <- revoked.traverse_(denylist.revoke(_, 1.minute))
+      _       <- revoked.traverse_(postgresTokenDenylist.revoke(_, 1.minute))
       answers <- scala.util.Random
                    .shuffle(revoked ++ clean ++ revoked)
-                   .parTraverse(jti => denylist.isRevoked(jti).map(jti -> _))
+                   .parTraverse(jti => postgresTokenDenylist.isRevoked(jti).map(jti -> _))
     } yield answers.foreach((jti, answer) => assertEquals(answer, revoked.contains(jti), jti))
   }
 
   // --- single-use nonces ----------------------------------------------------
 
   test("a minted nonce is consumed once; unknown and expired nonces never") {
-    val store   = fixture().stores.nonces(1.minute)
-    val shortly = fixture().stores.nonces(1.milli)
+    val dpopNonceStore = fixture().stores.nonces(1.minute)
+    val shortly        = fixture().stores.nonces(1.milli)
     for {
-      nonce   <- store.mint
-      first   <- store.consume(nonce.value)
-      second  <- store.consume(nonce.value)
-      unknown <- store.consume(key())
+      nonce   <- dpopNonceStore.mint
+      first   <- dpopNonceStore.consume(nonce.value)
+      second  <- dpopNonceStore.consume(nonce.value)
+      unknown <- dpopNonceStore.consume(key())
       stale   <- shortly.mint
       _       <- IO.sleep(50.millis)
-      expired <- store.consume(stale.value)
+      expired <- dpopNonceStore.consume(stale.value)
     } yield {
       assert(first)
       assert(!second)
@@ -195,10 +196,10 @@ class PostgresStoresSpec extends CatsEffectSuite {
   }
 
   test("of concurrent consumes of one nonce, exactly one succeeds") {
-    val store = fixture().stores.nonces(1.minute)
+    val dpopNonceStore = fixture().stores.nonces(1.minute)
     for {
-      nonce   <- store.mint
-      results <- List.fill(32)(store.consume(nonce.value)).parSequence
+      nonce   <- dpopNonceStore.mint
+      results <- List.fill(32)(dpopNonceStore.consume(nonce.value)).parSequence
     } yield assertEquals(results.count(identity), 1)
   }
 
@@ -221,10 +222,10 @@ class PostgresStoresSpec extends CatsEffectSuite {
   // --- sweeper --------------------------------------------------------------
 
   test("the sweeper deletes expired rows, in batches") {
-    val store = fixture().unpadded.jtis
-    val jtis  = List.fill(5)(key())
+    val dpopJtiStore = fixture().unpadded.jtis
+    val jtis         = List.fill(5)(key())
     for {
-      _    <- jtis.traverse_(store.markUsed(_, 1.milli))
+      _    <- jtis.traverse_(dpopJtiStore.markUsed(_, 1.milli))
       _    <- IO.sleep(50.millis)
       _    <- Sweeper[IO](fixture().pool, settings).background.surround(IO.sleep(800.millis))
       left <- jtis.traverse(jti => fixture().pool.use(_.unique(stillStored)(jti)))
@@ -260,9 +261,9 @@ class PostgresStoresSpec extends CatsEffectSuite {
     (poolOf(sessions = 1, timeout = 200.millis) >>= (p =>
       Stores.resource[IO](p, short).tupleLeft(p)
     ))
-      .use { (one, stores) =>
+      .use { (oneSessionPool, stores) =>
         for {
-          stalled <- one.use(_.unique(stall)).attempt
+          stalled <- oneSessionPool.use(_.unique(stall)).attempt
           // Postgres cancels the statement at 200 ms and the session comes
           // back; without statement_timeout it would stay busy for 5 s.
           _     <- IO.sleep(300.millis)

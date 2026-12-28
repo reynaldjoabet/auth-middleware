@@ -130,12 +130,16 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
 
   test("private_key_jwt sends a signed assertion instead of a client secret") {
     val authServer = new FakeAs(plainActive, "application/json")
-    introspection(authServer, privateKey = true).flatMap(_.check("tok")).map { result =>
-      assertEquals(result, TokenIntrospection.Result.Active)
-      assertEquals(authServer.header("Authorization"), None, "no client secret in a Basic header")
-      assertEquals(authServer.form.get("client_id"), Some(ClientId))
-      assertEquals(authServer.form.get("client_assertion_type"), Some(PrivateKeyJwt.AssertionType))
-      assertEquals(authServer.form.get("token"), Some("tok"))
+    introspection(authServer, privateKey = true).flatMap(_.check("tok")).map {
+      introspectionResult =>
+        assertEquals(introspectionResult, TokenIntrospection.Result.Active)
+        assertEquals(authServer.header("Authorization"), None, "no client secret in a Basic header")
+        assertEquals(authServer.form.get("client_id"), Some(ClientId))
+        assertEquals(
+          authServer.form.get("client_assertion_type"),
+          Some(PrivateKeyJwt.AssertionType)
+        )
+        assertEquals(authServer.form.get("token"), Some("tok"))
     }
   }
 
@@ -240,8 +244,8 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
           .map(name -> _)
       }
       .map(
-        _.foreach((name, result) =>
-          assertEquals(result, TokenIntrospection.Result.Unavailable, name)
+        _.foreach((name, introspectionResult) =>
+          assertEquals(introspectionResult, TokenIntrospection.Result.Unavailable, name)
         )
       )
   }

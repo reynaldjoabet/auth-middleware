@@ -35,7 +35,7 @@ object HttpApi {
     */
   def routes(
       authentication: AccessTokenAuth,
-      http: HttpSettings,
+      httpSettings: HttpSettings,
       isReady: UIO[Boolean] = ZIO.succeed(true),
       draining: UIO[Boolean] = ZIO.succeed(false),
       tracing: Option[Tracing] = None,
@@ -61,8 +61,8 @@ object HttpApi {
 
     val inFlight = new AtomicInteger(0)
     (open ++ secured).transform(handler =>
-      loadShedding(inFlight, http.maxInFlight, shed)(
-        timeout(Duration.fromScala(http.requestTimeout))(
+      loadShedding(inFlight, httpSettings.maxInFlight, shed)(
+        timeout(Duration.fromScala(httpSettings.requestTimeout))(
           requestId(tracing.fold(handler)(ServerTracing(_, ProbePaths)(handler)))
         )
       )

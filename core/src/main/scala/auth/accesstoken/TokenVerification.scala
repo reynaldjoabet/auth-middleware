@@ -51,7 +51,7 @@ object TokenVerification {
     * default to no-ops.
     */
   def keySource(
-      config: AccessTokenConfig,
+      accessTokenConfig: AccessTokenConfig,
       retriever: Option[ResourceRetriever] = None,
       cacheListener: EventListener[CachingJWKSetSource[SecurityContext], SecurityContext] = _ => (),
       retryListener: EventListener[RetryingJWKSetSource[SecurityContext], SecurityContext] = _ =>
@@ -60,43 +60,54 @@ object TokenVerification {
         _ => ()
   ): JWKSource[SecurityContext] =
     JWKSourceBuilder
-      .create[SecurityContext](config.jwksUri.toURL, retriever.getOrElse(retrieverFor(config)))
-      .cache(config.jwksCacheTtl.toMillis, config.jwksRefreshTimeout.toMillis, cacheListener)
+      .create[SecurityContext](
+        accessTokenConfig.jwksUri.toURL,
+        retriever.getOrElse(retrieverFor(accessTokenConfig))
+      )
+      .cache(
+        accessTokenConfig.jwksCacheTtl.toMillis,
+        accessTokenConfig.jwksRefreshTimeout.toMillis,
+        cacheListener
+      )
       // Scheduled: refresh in the background before expiry even on a quiet
       // node, rather than on whichever request happens to arrive late.
       .refreshAheadCache(JWKSourceBuilder.DEFAULT_REFRESH_AHEAD_TIME, true, cacheListener)
       .retrying(retryListener)
-      .outageTolerant(config.jwksOutageTtl.toMillis, outageListener)
+      .outageTolerant(accessTokenConfig.jwksOutageTtl.toMillis, outageListener)
       .build()
 
   /**
-    * The HTTP retriever for `config.jwksUri`, with its connect/read timeouts and size limit.
+    * The HTTP retriever for `accessTokenConfig.jwksUri`, with its connect/read timeouts and size
+    * limit.
     */
-  def retrieverFor(config: AccessTokenConfig): DefaultResourceRetriever =
+  def retrieverFor(accessTokenConfig: AccessTokenConfig): DefaultResourceRetriever =
     new DefaultResourceRetriever(
-      config.httpConnectTimeout.toMillis.toInt,
-      config.httpReadTimeout.toMillis.toInt,
-      config.jwksSizeLimitBytes
+      accessTokenConfig.httpConnectTimeout.toMillis.toInt,
+      accessTokenConfig.httpReadTimeout.toMillis.toInt,
+      accessTokenConfig.jwksSizeLimitBytes
     )
 
   /**
     * Fetch the key set once through the full cache/retry stack, throwing an exception an operator
     * can act on if it cannot be fetched or is empty. Blocking.
     */
-  def requireKeys(config: AccessTokenConfig, keySource: JWKSource[SecurityContext]): Unit = {
+  def requireKeys(
+      accessTokenConfig: AccessTokenConfig,
+      keySource: JWKSource[SecurityContext]
+  ): Unit = {
     val keys =
       try keySource.get(new JWKSelector(new JWKMatcher.Builder().build()), null)
       catch {
         case e: Exception =>
           throw new IllegalStateException(
-            s"Cannot fetch signing keys from ${config.jwksUri} at startup; refusing to serve " +
+            s"Cannot fetch signing keys from ${accessTokenConfig.jwksUri} at startup; refusing to serve " +
               "without them",
             e
           )
       }
     if (keys.isEmpty)
       throw new IllegalStateException(
-        s"The key set at ${config.jwksUri} contains no keys; refusing to serve without them"
+        s"The key set at ${accessTokenConfig.jwksUri} contains no keys; refusing to serve without them"
       )
   }
 
@@ -126,27 +137,30 @@ object TokenVerification {
   }
 
   /**
-    * The Nimbus processor enforcing `config`: JOSE `typ`, allowed algorithms, signature against
-    * `keySource`, issuer, audience, required claims and lifetime (with clock skew).
+    * The Nimbus processor enforcing `accessTokenConfig`: JOSE `typ`, allowed algorithms, signature
+    * against `keySource`, issuer, audience, required claims and lifetime (with clock skew).
     */
   def processor(
-      config: AccessTokenConfig,
+      accessTokenConfig: AccessTokenConfig,
       keySource: JWKSource[SecurityContext]
   ): DefaultJWTProcessor[SecurityContext] = {
     val processor = new DefaultJWTProcessor[SecurityContext]()
-    processor.setJWSTypeVerifier(typeVerifier(config.acceptedTokenTypes))
+    processor.setJWSTypeVerifier(typeVerifier(accessTokenConfig.acceptedTokenTypes))
     processor.setJWSKeySelector(
-      new JWSVerificationKeySelector[SecurityContext](config.allowedAlgorithms.asJava, keySource)
+      new JWSVerificationKeySelector[SecurityContext](
+        accessTokenConfig.allowedAlgorithms.asJava,
+        keySource
+      )
     )
     // DefaultJWTClaimsVerifier checks exp / nbf (with clock-skew tolerance) and
     // the exact-match (iss) and required claims, plus the accepted audience.
     val claimsVerifier = new DefaultJWTClaimsVerifier[SecurityContext](
-      Set(config.audience).asJava,
-      new JWTClaimsSet.Builder().issuer(config.issuer).build(),
-      config.requiredClaims.asJava,
+      Set(accessTokenConfig.audience).asJava,
+      new JWTClaimsSet.Builder().issuer(accessTokenConfig.issuer).build(),
+      accessTokenConfig.requiredClaims.asJava,
       null
     )
-    claimsVerifier.setMaxClockSkew(config.clockSkew.toSeconds.toInt)
+    claimsVerifier.setMaxClockSkew(accessTokenConfig.clockSkew.toSeconds.toInt)
     processor.setJWTClaimsSetVerifier(claimsVerifier)
     processor
   }
@@ -177,14 +191,14 @@ object TokenVerification {
     * the earlier of the token's `exp` and `verifiedTokenCacheMaxTtl`. `None` when disabled.
     */
   def verifiedTokenCache(
-      config: AccessTokenConfig,
+      accessTokenConfig: AccessTokenConfig,
       stats: Option[StatsCounter]
   ): Option[Cache[String, AuthContext]] =
     Option.when(
-      config.verifiedTokenCacheMaxEntries > 0 && config.verifiedTokenCacheMaxTtl > Duration.Zero
+      accessTokenConfig.verifiedTokenCacheMaxEntries > 0 && accessTokenConfig.verifiedTokenCacheMaxTtl > Duration.Zero
     ) {
-      val maxTtlNanos = config.verifiedTokenCacheMaxTtl.toNanos
-      val sized       = Caffeine.newBuilder().maximumSize(config.verifiedTokenCacheMaxEntries)
+      val maxTtlNanos = accessTokenConfig.verifiedTokenCacheMaxTtl.toNanos
+      val sized       = Caffeine.newBuilder().maximumSize(accessTokenConfig.verifiedTokenCacheMaxEntries)
       stats
         .fold(sized)(s => sized.recordStats(() => s))
         .expireAfter(new Expiry[String, AuthContext] {
@@ -224,7 +238,7 @@ object TokenVerification {
     for {
       // `sub` is required (RFC 9068 §2.2 — present even for client_credentials,
       // where it equals the client_id). Its presence is also enforced by
-      // Nimbus via `config.requiredClaims`.
+      // Nimbus via `accessTokenConfig.requiredClaims`.
       sub <- Option(claims.getSubject)
                .toRight((AuthError.InvalidToken.Rejected, "missing sub claim"))
       subject <- Subject.either(sub).left.map(m => (AuthError.InvalidToken.Rejected, m))

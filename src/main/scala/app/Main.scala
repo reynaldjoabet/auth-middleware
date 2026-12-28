@@ -23,11 +23,11 @@ object Main extends IOApp.Simple {
 
   // The whole app as one Resource: revocation store (Redis or Postgres) → DB
   // pool → token validator → Ember, released in reverse on SIGTERM.
-  private def app(config: AppConfig): Resource[IO, Http4sServer] =
+  private def app(appConfig: AppConfig): Resource[IO, Http4sServer] =
     for {
-      stores        <- SharedStores.resource(config)
-      invalidations <- Invalidations.resource(config)
-      denylist       = invalidations.fold(stores.denylist)(identity)
+      sharedStores  <- SharedStores.resource(appConfig)
+      invalidations <- Invalidations.resource(appConfig)
+      tokenDenylist  = invalidations.fold(sharedStores.denylist)(identity)
       // GlobalOpenTelemetry, autoconfigured via the
       // -Dotel.java.global-autoconfigure.enabled=true javaOption; noop when no
       // exporter is configured, so local runs cost nothing.
@@ -50,8 +50,8 @@ object Main extends IOApp.Simple {
       // No jti/nonce override: single node uses the in-memory jti checker and
       // config-driven stateless nonces. The shared store backs only revocation.
       server <- Server.resource[IO](
-                  Invalidations.adjust(config),
-                  denylist,
+                  Invalidations.adjust(appConfig),
+                  tokenDenylist,
                   events,
                   telemetry,
                   onShed = Some(shed.inc()),
@@ -62,17 +62,17 @@ object Main extends IOApp.Simple {
   val run: IO[Unit] =
     // Before anything can log: scribe is configured in code, not by a file on
     // the classpath, so an unconfigured logger would silently use defaults.
-    IO(Logging.configure()) *> AppConfigLoader.load[IO].flatMap { config =>
+    IO(Logging.configure()) *> AppConfigLoader.load[IO].flatMap { appConfig =>
       // Secrets (db password, nonce keys, client secrets) are `Secret`s with a
       // redacted toString, so logging config values here cannot leak them.
       IO(
         log.info(
           "Configuration loaded: http={}, db={}",
-          config.http,
-          config.db.jdbcUrl
+          appConfig.http,
+          appConfig.db.jdbcUrl
         )
       ) *>
-        app(config).use { server =>
+        app(appConfig).use { server =>
           IO(log.info("Server listening on {}", server.address)) *> IO.never
         }
     }

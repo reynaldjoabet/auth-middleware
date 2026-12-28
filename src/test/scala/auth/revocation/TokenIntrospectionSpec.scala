@@ -132,12 +132,12 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
       introspection <-
         TokenIntrospection
           .http4s[IO](introspectionConfig, stubClient(calls, _ => activeAnswer(true)))
-      first  <- introspection.check("t")
-      second <- introspection.check("t")
-      count  <- calls.get
+      firstResult  <- introspection.check("t")
+      secondResult <- introspection.check("t")
+      count        <- calls.get
     } yield {
-      assertEquals(first, Result.Active)
-      assertEquals(second, Result.Active)
+      assertEquals(firstResult, Result.Active)
+      assertEquals(secondResult, Result.Active)
       assertEquals(count, 1)
     }
   }
@@ -157,13 +157,13 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
                              }
                          )
                        )
-      first  <- introspection.check("t")
-      _      <- healthy.set(true)
-      second <- introspection.check("t")
-      count  <- calls.get
+      firstResult  <- introspection.check("t")
+      _            <- healthy.set(true)
+      secondResult <- introspection.check("t")
+      count        <- calls.get
     } yield {
-      assertEquals(first, Result.Unavailable)
-      assertEquals(second, Result.Active)
+      assertEquals(firstResult, Result.Unavailable)
+      assertEquals(secondResult, Result.Active)
       assertEquals(count, 2)
     }
   }

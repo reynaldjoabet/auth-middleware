@@ -102,30 +102,30 @@ object MultiNodeMain extends IOApp.Simple {
   protected override def runtimeConfig: IORuntimeConfig =
     super.runtimeConfig.copy(cpuStarvationCheckInterval = 10.seconds)
 
-  private def app(config: AppConfig): Resource[IO, Http4sServer] =
+  private def app(appConfig: AppConfig): Resource[IO, Http4sServer] =
     for {
       // The shared auth state, in Redis or Postgres per `app.store.backend`:
       // one client (or session set) reused for every distributed store.
-      stores <- SharedStores.resource(config)
+      sharedStores <- SharedStores.resource(appConfig)
 
       // Distributed revocation: reject a revoked jti on every node at once —
       // from the shared store, or, with revocation.kafka enabled, from this
       // node's copy of the token service's invalidation feed.
-      invalidations <- Invalidations.resource(config)
-      denylist       = invalidations.fold(stores.denylist)(identity)
+      invalidations <- Invalidations.resource(appConfig)
+      tokenDenylist  = invalidations.fold(sharedStores.denylist)(identity)
 
       // Replay defence, per `auth.dpop.nonce.mode` (only when DPoP is on):
       //   stateless — shared-key nonces (built by Server) + a shared Redis set
       //               of spent proof jtis: the cross-node replay anchor.
       //   redis     — single-use nonces in Redis: a replayed proof carries a
       //               consumed nonce, so the per-node jti set suffices.
-      dpopDisabled = !config.auth.dpop.enabled
-      redisNonces  = config.auth.dpop.nonce.enabled &&
-                      config.auth.dpop.nonce.mode == DpopNonceMode.Redis
-      jtiStore      = Option.when(!dpopDisabled && !redisNonces)(stores.jtis)
+      dpopDisabled = !appConfig.auth.dpop.enabled
+      redisNonces  = appConfig.auth.dpop.nonce.enabled &&
+                      appConfig.auth.dpop.nonce.mode == DpopNonceMode.Redis
+      jtiStore      = Option.when(!dpopDisabled && !redisNonces)(sharedStores.jtis)
       nonceOverride = Option.when(!dpopDisabled && redisNonces)(
                         DpopNonceValidator.fromStore[IO](
-                          stores.nonces(config.auth.dpop.nonce.lifetime)
+                          sharedStores.nonces(appConfig.auth.dpop.nonce.lifetime)
                         )
                       )
 
@@ -151,8 +151,8 @@ object MultiNodeMain extends IOApp.Simple {
               )
 
       server <- Server.resource[IO](
-                  Invalidations.adjust(config),
-                  denylist,
+                  Invalidations.adjust(appConfig),
+                  tokenDenylist,
                   events,
                   telemetry,
                   jtiStore = jtiStore,
@@ -165,7 +165,7 @@ object MultiNodeMain extends IOApp.Simple {
   val run: IO[Unit] =
     // Before anything can log: scribe is configured in code, not by a file on
     // the classpath, so an unconfigured logger would silently use defaults.
-    IO(Logging.configure()) *> AppConfigLoader.load[IO].flatMap { config =>
+    IO(Logging.configure()) *> AppConfigLoader.load[IO].flatMap { appConfig =>
       // Secrets are `Secret`s with a redacted toString, so logging config
       // values here cannot leak them. Config invariants (e.g. redis.nodes
       // non-empty) are enforced at load time by the settings themselves, so a
@@ -173,12 +173,12 @@ object MultiNodeMain extends IOApp.Simple {
       IO(
         log.info(
           "Multi-node start: http={}, db={}, shared state in {}",
-          config.http,
-          config.db.jdbcUrl,
-          config.store.backend
+          appConfig.http,
+          appConfig.db.jdbcUrl,
+          appConfig.store.backend
         )
       ) *>
-        app(config).use { server =>
+        app(appConfig).use { server =>
           IO(log.info("Server listening on {}", server.address)) *> IO.never
         }
     }

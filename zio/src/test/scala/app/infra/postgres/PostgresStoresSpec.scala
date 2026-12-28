@@ -48,14 +48,15 @@ object PostgresStoresSpec extends ZIOSpecDefault {
     },
     test("the stores sweep by themselves while they are open") {
       for {
-        database   <- TestServers.database()
-        _    <- PostgresStores.scoped(database, settings)
-        pool <- PostgresPool.scoped(database, "test", 1, 5.seconds)
-        _    <- pool.run(
+        database     <- TestServers.database()
+        _            <- PostgresStores.scoped(database, settings)
+        postgresPool <- PostgresPool.scoped(database, "test", 1, 5.seconds)
+        _            <- postgresPool.run(
                sql"""INSERT INTO auth.dpop_nonces (nonce, expires_at)
                      VALUES ('old', now() - interval '1 second')""".update.run()
              )
-        left  = pool.run(sql"SELECT count(*)::int FROM auth.dpop_nonces".query[Int].run().sum)
+        left =
+          postgresPool.run(sql"SELECT count(*)::int FROM auth.dpop_nonces".query[Int].run().sum)
         gone <- left
                   .repeat(
                     Schedule.recurUntil[Int](_ == 0) <* Schedule.spaced(zio.Duration.fromMillis(50))
@@ -65,8 +66,8 @@ object PostgresStoresSpec extends ZIOSpecDefault {
     },
     test("refuses to start on a database without the tables, and names them") {
       for {
-        database     <- TestServers.database(migrated = false)
-        failed <- ZIO.scoped(PostgresStores.scoped(database, settings)).flip
+        database <- TestServers.database(migrated = false)
+        failed   <- ZIO.scoped(PostgresStores.scoped(database, settings)).flip
       } yield assertTrue(failed.getMessage.contains("auth.dpop_spent_jtis"))
     },
     test("with every connection busy, a call fails at its deadline instead of waiting") {

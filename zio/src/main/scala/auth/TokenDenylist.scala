@@ -66,7 +66,7 @@ object TokenDenylist {
     * and errors are never cached.
     */
   def cached(
-      underlying: TokenDenylist,
+      underlyingTokenDenylist: TokenDenylist,
       ttl: FiniteDuration,
       maxEntries: Long
   ): TokenDenylist = {
@@ -77,13 +77,13 @@ object TokenDenylist {
       .build[String, java.lang.Boolean]()
     new TokenDenylist {
       // Not cached: subject cut-offs come from memory (see InvalidationStore).
-      override def subjects: Option[SubjectRevocations] = underlying.subjects
+      override def subjects: Option[SubjectRevocations] = underlyingTokenDenylist.subjects
 
       def isRevoked(tokenId: String): Task[Boolean] =
         ZIO.suspendSucceed(Option(answers.getIfPresent(tokenId)) match {
           case Some(revoked) => ZIO.succeed(revoked.booleanValue)
           case None          =>
-            underlying
+            underlyingTokenDenylist
               .isRevoked(tokenId)
               .tap(revoked => ZIO.succeed(answers.put(tokenId, revoked)))
         })

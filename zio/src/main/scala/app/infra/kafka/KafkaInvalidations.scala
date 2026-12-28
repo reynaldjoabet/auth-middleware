@@ -40,25 +40,33 @@ object KafkaInvalidations {
   /**
     * The store, followed in the background until the scope closes.
     */
-  def scoped(settings: KafkaInvalidationSettings): ZIO[Scope, Nothing, InvalidationStore] =
+  def scoped(
+      kafkaInvalidationSettings: KafkaInvalidationSettings
+  ): ZIO[Scope, Nothing, InvalidationStore] =
     InvalidationStore
-      .make(settings.maxTokenLifetime, settings.maxStaleness)
-      .tap(store => follow(store, settings).forkScoped)
+      .make(kafkaInvalidationSettings.maxTokenLifetime, kafkaInvalidationSettings.maxStaleness)
+      .tap(store => follow(store, kafkaInvalidationSettings).forkScoped)
 
-  private def follow(store: InvalidationStore, settings: KafkaInvalidationSettings): UIO[Nothing] =
+  private def follow(
+      invalidationStore: InvalidationStore,
+      kafkaInvalidationSettings: KafkaInvalidationSettings
+  ): UIO[Nothing] =
     (ZIO
-      .scoped(consume(store, settings))
+      .scoped(consume(invalidationStore, kafkaInvalidationSettings))
       .catchAllCause(cause =>
         ZIO.logWarningCause("The invalidation consumer failed, connecting again", cause) @@
-          LogContext.details("topic" -> settings.topic, "retryIn" -> settings.retryBackoff)
-      ) *> ZIO.sleep(ZDuration.fromScala(settings.retryBackoff))).forever
+          LogContext.details(
+            "topic"   -> kafkaInvalidationSettings.topic,
+            "retryIn" -> kafkaInvalidationSettings.retryBackoff
+          )
+      ) *> ZIO.sleep(ZDuration.fromScala(kafkaInvalidationSettings.retryBackoff))).forever
 
   private def consumerSettings(
-      settings: KafkaInvalidationSettings,
+      kafkaInvalidationSettings: KafkaInvalidationSettings,
       startOffsets: Task[Map[TopicPartition, Long]]
   ): ConsumerSettings =
-    ConsumerSettings(settings.servers)
-      .withProperties(settings.properties.view.mapValues(_.stringValue).toMap)
+    ConsumerSettings(kafkaInvalidationSettings.servers)
+      .withProperties(kafkaInvalidationSettings.properties.view.mapValues(_.stringValue).toMap)
       .withClientId("auth-middleware-zio-invalidations")
       // A mistyped topic name must not quietly create an empty topic that this
       // node would then follow, report ready on, and never see a revocation in.
@@ -74,21 +82,24 @@ object KafkaInvalidations {
 
   // Runs until it fails.
   private def consume(
-      store: InvalidationStore,
-      settings: KafkaInvalidationSettings
+      invalidationStore: InvalidationStore,
+      kafkaInvalidationSettings: KafkaInvalidationSettings
   ): ZIO[Scope, Throwable, Unit] =
     for {
       started    <- Promise.make[Nothing, Map[TopicPartition, Long]]
-      consumer   <- Consumer.make(consumerSettings(settings, started.await))
-      limit       = ZDuration.fromScala(settings.maxStaleness)
+      consumer   <- Consumer.make(consumerSettings(kafkaInvalidationSettings, started.await))
+      limit       = ZDuration.fromScala(kafkaInvalidationSettings.maxStaleness)
       partitions <- consumer
-                      .partitionsFor(settings.topic, limit)
+                      .partitionsFor(kafkaInvalidationSettings.topic, limit)
                       .map(_.map(p => new TopicPartition(p.topic, p.partition)).toSet)
-      _ <- ZIO
-             .fail(new IllegalStateException(s"topic ${settings.topic} has no partitions"))
-             .when(partitions.isEmpty)
+      _ <-
+        ZIO
+          .fail(
+            new IllegalStateException(s"topic ${kafkaInvalidationSettings.topic} has no partitions")
+          )
+          .when(partitions.isEmpty)
       now <- Clock.instant
-      from = now.minusNanos((settings.maxTokenLifetime + ReplayMargin).toNanos)
+      from = now.minusNanos((kafkaInvalidationSettings.maxTokenLifetime + ReplayMargin).toNanos)
       // The first record at or after `from`, or the end of a partition that has
       // none. The ends come first: a record published between the two lookups is
       // then at or after its partition's end, and is read.
@@ -99,7 +110,7 @@ object KafkaInvalidations {
       applied <- Ref.make(start)
       _       <- ZIO.logInfo("Following the invalidation topic") @@
              LogContext.details(
-               "topic"      -> settings.topic,
+               "topic"      -> kafkaInvalidationSettings.topic,
                "partitions" -> partitions.size,
                "from"       -> from
              )
@@ -111,25 +122,30 @@ object KafkaInvalidations {
                   )
                   .runForeach { committable =>
                     val record = committable.record
-                    apply(store, record) *> applied.update(
+                    apply(invalidationStore, record) *> applied.update(
                       _.updated(
                         new TopicPartition(record.topic, record.partition),
                         record.offset + 1
                       )
                     )
                   }
-      confirming = confirm(store, applied, consumer.endOffsets(partitions, limit), settings)
-      _         <- reading.raceFirst(confirming)
+      confirming = confirm(
+                     invalidationStore,
+                     applied,
+                     consumer.endOffsets(partitions, limit),
+                     kafkaInvalidationSettings
+                   )
+      _ <- reading.raceFirst(confirming)
     } yield ()
 
   private def apply(
-      store: InvalidationStore,
+      invalidationStore: InvalidationStore,
       record: ConsumerRecord[?, Option[String]]
   ): UIO[Unit] =
     // None is a tombstone: compaction clearing a key. Nothing to apply.
     ZIO.foreachDiscard(record.value)(json =>
       InvalidationCodec.decode(json) match {
-        case Right(invalidation) => store.apply(invalidation)
+        case Right(invalidation) => invalidationStore.apply(invalidation)
         case Left(problem)       =>
           ZIO.logError("Skipping a record that is not a token invalidation") @@
             LogContext.details(
@@ -146,10 +162,10 @@ object KafkaInvalidations {
     * applied, the store is current as of that time.
     */
   private def confirm(
-      store: InvalidationStore,
+      invalidationStore: InvalidationStore,
       applied: Ref[Map[TopicPartition, Long]],
       endOffsets: Task[Map[TopicPartition, Long]],
-      settings: KafkaInvalidationSettings
+      kafkaInvalidationSettings: KafkaInvalidationSettings
   ): Task[Unit] = {
     // The time first: every record acknowledged before it is below these ends.
     val snapshot: Task[(Instant, Map[TopicPartition, Long])] = Clock.instant.zip(endOffsets)
@@ -157,9 +173,9 @@ object KafkaInvalidations {
       ZIO
         .iterate(first)(_ => true) { (asOf, ends) =>
           for {
-            _    <- ZIO.sleep(ZDuration.fromScala(settings.freshnessCheckInterval))
+            _    <- ZIO.sleep(ZDuration.fromScala(kafkaInvalidationSettings.freshnessCheckInterval))
             done <- applied.get
-            _    <- store
+            _    <- invalidationStore
                    .markFresh(asOf)
                    .when(ends.forall((partition, end) => done.getOrElse(partition, 0L) >= end))
             next <- snapshot

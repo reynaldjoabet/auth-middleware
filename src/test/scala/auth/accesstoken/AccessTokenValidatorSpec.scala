@@ -21,11 +21,11 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   import TestTokens.*
 
   private def validator(
-      settings: AccessTokenConfig = config,
-      denylist: TokenDenylist[IO] = TokenDenylist.none[IO]
+      accessTokenConfig: AccessTokenConfig = config,
+      tokenDenylist: TokenDenylist[IO] = TokenDenylist.none[IO]
   ): AccessTokenValidator[IO] =
     AccessTokenValidator
-      .withKeySource[IO](settings, keySource, AuthEvents.noop[IO], denylist)
+      .withKeySource[IO](accessTokenConfig, keySource, AuthEvents.noop[IO], tokenDenylist)
 
   // The default token claims minus the named claim(s), to exercise the RFC 9068
   // §2.2 required-claims check. Round-trips through the JSON object so the key is
@@ -45,7 +45,7 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
     private val recorded                              = scala.collection.mutable.ListBuffer.empty[String]
     def authSucceeded(context: AuthContext): IO[Unit] = IO.unit
 
-    def authFailed(error: AuthError, internalDetail: String): IO[Unit] =
+    def authFailed(authError: AuthError, internalDetail: String): IO[Unit] =
       IO(recorded += internalDetail)
 
     def details: List[String] = recorded.toList
@@ -64,13 +64,13 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
     List("sub", "exp", "iat", "client_id", "jti")
   )).foreach { drop =>
     test(s"rejects a token missing required claim(s): ${drop.mkString(", ")}") {
-      val events    = new CapturingEvents
-      val validator = AccessTokenValidator
-        .withKeySource[IO](config, keySource, events, TokenDenylist.none[IO])
-      validator.validate(sign(claimsWithout(drop*))).map { result =>
+      val capturingEvents      = new CapturingEvents
+      val accessTokenValidator = AccessTokenValidator
+        .withKeySource[IO](config, keySource, capturingEvents, TokenDenylist.none[IO])
+      accessTokenValidator.validate(sign(claimsWithout(drop*))).map { result =>
         assertEquals(result, Left(AuthError.InvalidToken.Rejected))
         assertEquals(
-          events.details,
+          capturingEvents.details,
           List(
             s"JWT missing required claims: ${drop.sorted.mkString("[", ", ", "]")}"
           )
@@ -204,11 +204,11 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   }
 
   test("rejects a denylisted jti") {
-    val denylist = new TokenDenylist[IO] {
+    val tokenDenylist = new TokenDenylist[IO] {
       def isRevoked(tokenId: String): IO[Boolean] =
         IO.pure(tokenId == "jti-abc")
     }
-    validator(denylist = denylist).validate(sign(claims())).map { result =>
+    validator(tokenDenylist = tokenDenylist).validate(sign(claims())).map { result =>
       assertEquals(result, Left(AuthError.InvalidToken.Revoked))
     }
   }
@@ -242,13 +242,13 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
       ): java.util.List[JWK] =
         throw new KeySourceException("JWKS endpoint unreachable")
     }
-    val validator = AccessTokenValidator.withKeySource[IO](
+    val accessTokenValidator = AccessTokenValidator.withKeySource[IO](
       config,
       downSource,
       AuthEvents.noop[IO],
       TokenDenylist.none[IO]
     )
-    validator.validate(sign(claims())).map { result =>
+    accessTokenValidator.validate(sign(claims())).map { result =>
       assertEquals(result, Left(AuthError.ValidationUnavailable))
     }
   }

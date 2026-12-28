@@ -24,12 +24,13 @@ final case class SharedStores(
 
 object SharedStores {
 
-  def scoped(config: ServiceConfig): ZIO[Scope, Throwable, SharedStores] =
-    config.store.backend match {
+  def scoped(serviceConfig: ServiceConfig): ZIO[Scope, Throwable, SharedStores] =
+    serviceConfig.store.backend match {
       case StoreBackend.Redis =>
-        val timeout = config.redis.commandTimeout
-        SageClient.scoped(config.redis.toSageConfig).map(redis(_, timeout))
-      case StoreBackend.Postgres => PostgresStores.scoped(config.db, config.store.postgres)
+        val timeout = serviceConfig.redis.commandTimeout
+        SageClient.scoped(serviceConfig.redis.toSageConfig).map(redis(_, timeout))
+      case StoreBackend.Postgres =>
+        PostgresStores.scoped(serviceConfig.db, serviceConfig.store.postgres)
     }
 
   def redis(client: SageClient, timeout: FiniteDuration): SharedStores =

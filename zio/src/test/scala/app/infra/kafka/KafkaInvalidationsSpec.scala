@@ -58,8 +58,8 @@ object KafkaInvalidationsSpec extends ZIOSpecDefault {
       .timeoutFail(new AssertionError("not seen in time"))(zio.Duration.fromSeconds(60))
       .unit
 
-  private def allRevoked(store: InvalidationStore, jtis: List[String]): Task[Boolean] =
-    ZIO.foreach(jtis)(store.isRevoked).map(_.forall(identity))
+  private def allRevoked(invalidationStore: InvalidationStore, jtis: List[String]): Task[Boolean] =
+    ZIO.foreach(jtis)(invalidationStore.isRevoked).map(_.forall(identity))
 
   private def jtis(): List[String] = List.fill(30)(UUID.randomUUID().toString)
 
@@ -71,54 +71,54 @@ object KafkaInvalidationsSpec extends ZIOSpecDefault {
   def spec = suite("KafkaInvalidations")(
     test("a node that starts later replays what was published before it, then is ready") {
       for {
-        topic      <- topic
+        topic  <- topic
         revoked = jtis()
         _      <- publish(topic, revoked)
         _      <- topic.publisher.publish(
                TokenInvalidation.Subject("u-7", Instant.now(), Some("roles-changed"))
              )
-        store  <- KafkaInvalidations.scoped(topic.settings)
-        early  <- store.isRevoked(revoked.head).either
-        _      <- eventually(store.ready)
-        all    <- allRevoked(store, revoked)
-        other  <- store.isRevoked("other")
-        cutoff <- ZIO.foreach(store.subjects)(_.revokedBefore("u-7"))
+        invalidationStore <- KafkaInvalidations.scoped(topic.settings)
+        early             <- invalidationStore.isRevoked(revoked.head).either
+        _                 <- eventually(invalidationStore.ready)
+        all               <- allRevoked(invalidationStore, revoked)
+        other             <- invalidationStore.isRevoked("other")
+        cutoff            <- ZIO.foreach(invalidationStore.subjects)(_.revokedBefore("u-7"))
       } yield assertTrue(early.isLeft, all, !other, cutoff.flatten.isDefined)
     },
     test("every node sees every invalidation") {
       for {
-        topic      <- topic
-        first      <- KafkaInvalidations.scoped(topic.settings)
-        second      <- KafkaInvalidations.scoped(topic.settings)
-        _      <- eventually(first.ready) *> eventually(second.ready)
-        revoked = jtis()
-        _      <- publish(topic, revoked)
-        _      <- eventually(allRevoked(first, revoked))
-        _      <- eventually(allRevoked(second, revoked))
+        topic                   <- topic
+        firstInvalidationStore  <- KafkaInvalidations.scoped(topic.settings)
+        secondInvalidationStore <- KafkaInvalidations.scoped(topic.settings)
+        _                       <- eventually(firstInvalidationStore.ready) *> eventually(secondInvalidationStore.ready)
+        revoked                  = jtis()
+        _                       <- publish(topic, revoked)
+        _                       <- eventually(allRevoked(firstInvalidationStore, revoked))
+        _                       <- eventually(allRevoked(secondInvalidationStore, revoked))
       } yield assertCompletes
     },
     test("a missing topic keeps the node not ready, and is not created behind its back") {
       for {
-        servers <- TestServers.kafkaServers
-        name     = s"missing-${UUID.randomUUID()}"
-        store   <- KafkaInvalidations.scoped(settings(servers, name))
-        _       <- ZIO.sleep(zio.Duration.fromSeconds(3))
-        ready   <- store.ready
-        topics  <- admin(servers)(_.listTopics().names().get())
+        servers           <- TestServers.kafkaServers
+        name               = s"missing-${UUID.randomUUID()}"
+        invalidationStore <- KafkaInvalidations.scoped(settings(servers, name))
+        _                 <- ZIO.sleep(zio.Duration.fromSeconds(3))
+        ready             <- invalidationStore.ready
+        topics            <- admin(servers)(_.listTopics().names().get())
       } yield assertTrue(!ready, !topics.contains(name))
     },
     test("a malformed record is skipped; what follows it is applied") {
       for {
-        topic     <- topic
-        store <- KafkaInvalidations.scoped(topic.settings)
-        _     <- eventually(store.ready)
-        raw   <- Producer.make(ProducerSettings(topic.settings.servers))
-        jti    = UUID.randomUUID().toString
+        topic             <- topic
+        invalidationStore <- KafkaInvalidations.scoped(topic.settings)
+        _                 <- eventually(invalidationStore.ready)
+        raw               <- Producer.make(ProducerSettings(topic.settings.servers))
+        jti                = UUID.randomUUID().toString
         // Same key, so the same partition: the good record sits behind the bad one.
         _     <- raw.produce(topic.settings.topic, s"jti:$jti", "{not json", Serde.string, Serde.string)
         _     <- publish(topic, List(jti))
-        _     <- eventually(store.isRevoked(jti))
-        ready <- store.ready
+        _     <- eventually(invalidationStore.isRevoked(jti))
+        ready <- invalidationStore.ready
       } yield assertTrue(ready)
     }
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(zio.Duration.fromSeconds(180))

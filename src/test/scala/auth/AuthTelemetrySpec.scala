@@ -92,13 +92,13 @@ class AuthTelemetrySpec extends CatsEffectSuite {
   }
 
   test("a denylist failure is re-raised, not swallowed into `not revoked`") {
-    val outage = new RuntimeException("redis unreachable")
-    val broken = new TokenDenylist[IO] {
+    val outage              = new RuntimeException("redis unreachable")
+    val brokenTokenDenylist = new TokenDenylist[IO] {
       def isRevoked(tokenId: String): IO[Boolean] = IO.raiseError(outage)
     }
     instrumented { telemetry =>
       telemetry
-        .instrumentDenylist(broken)
+        .instrumentDenylist(brokenTokenDenylist)
         .isRevoked("jti")
         .attempt
         .map(result => assertEquals(result, Left(outage)))
@@ -126,9 +126,9 @@ class AuthTelemetrySpec extends CatsEffectSuite {
   }
 
   test("noop hands every port back untouched") {
-    val telemetry = AuthTelemetry.noop[IO]
-    val denylist  = TokenDenylist.none[IO]
-    assert(telemetry.instrumentDenylist(denylist) eq denylist)
+    val telemetry     = AuthTelemetry.noop[IO]
+    val tokenDenylist = TokenDenylist.none[IO]
+    assert(telemetry.instrumentDenylist(tokenDenylist) eq tokenDenylist)
   }
 
 }

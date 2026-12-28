@@ -33,10 +33,11 @@ class TokenInvalidationSpec extends CatsEffectSuite {
   private val PayrollAdmin = Role("PayrollAdmin")
   private val PayrollRead  = ScopeToken("payroll.read")
 
-  private def app(store: InvalidationStore[IO]) =
+  private def app(invalidationStore: InvalidationStore[IO]) =
     AccessTokenAuth
       .middleware[IO](
-        AccessTokenValidator.withKeySource[IO](config, keySource, AuthEvents.noop[IO], store),
+        AccessTokenValidator
+          .withKeySource[IO](config, keySource, AuthEvents.noop[IO], invalidationStore),
         AuthEvents.noop[IO]
       )(
         AccessTokenAuth.requireAny[IO](roles = Set(PayrollAdmin), scopes = Set(PayrollRead))(
@@ -68,8 +69,8 @@ class TokenInvalidationSpec extends CatsEffectSuite {
     sign(builder.build())
   }
 
-  private def get(store: InvalidationStore[IO], bearer: String): IO[Response[IO]] =
-    app(store).run(
+  private def get(invalidationStore: InvalidationStore[IO], bearer: String): IO[Response[IO]] =
+    app(invalidationStore).run(
       Request[IO](Method.GET, Uri.unsafeFromString("/api/payroll/employees"))
         .withHeaders(Headers(Header.Raw(CIString("Authorization"), s"Bearer $bearer")))
     )
@@ -120,10 +121,10 @@ class TokenInvalidationSpec extends CatsEffectSuite {
   test("TokenInvalidated(jti) turns that token into a 401, and only that token") {
     val (revoked, other) = (UUID.randomUUID().toString, UUID.randomUUID().toString)
     for {
-      store  <- current
-      _      <- store.apply(TokenInvalidation.Token(revoked, Instant.now().plusSeconds(300)))
-      first  <- get(store, token(roles = List("PayrollAdmin"), jti = revoked))
-      second <- get(store, token(roles = List("PayrollAdmin"), jti = other))
+      invalidationStore <- current
+      _                 <- invalidationStore.apply(TokenInvalidation.Token(revoked, Instant.now().plusSeconds(300)))
+      first             <- get(invalidationStore, token(roles = List("PayrollAdmin"), jti = revoked))
+      second            <- get(invalidationStore, token(roles = List("PayrollAdmin"), jti = other))
     } yield {
       assertEquals(first.status, Status.Unauthorized)
       assert(challenge(first).contains("invalid_token"), challenge(first))
@@ -136,14 +137,17 @@ class TokenInvalidationSpec extends CatsEffectSuite {
     val issued  = Instant.now().minusSeconds(360).truncatedTo(ChronoUnit.SECONDS)
     val removed = issued.plusSeconds(300)
     for {
-      store  <- current
-      before <- get(store, token(sub = "u-7", roles = List("PayrollAdmin"), issuedAt = issued))
-      _      <- store.apply(TokenInvalidation.Subject("u-7", removed, Some("roles-changed")))
-      after  <- get(store, token(sub = "u-7", roles = List("PayrollAdmin"), issuedAt = issued))
+      invalidationStore <- current
+      before            <-
+        get(invalidationStore, token(sub = "u-7", roles = List("PayrollAdmin"), issuedAt = issued))
+      _     <- invalidationStore.apply(TokenInvalidation.Subject("u-7", removed, Some("roles-changed")))
+      after <-
+        get(invalidationStore, token(sub = "u-7", roles = List("PayrollAdmin"), issuedAt = issued))
       // The user signs in again; the new token no longer carries the role.
-      renewed <- get(store, token(sub = "u-7", issuedAt = removed.plusSeconds(1)))
+      renewed <- get(invalidationStore, token(sub = "u-7", issuedAt = removed.plusSeconds(1)))
       // Another user's token is untouched.
-      bystander <- get(store, token(sub = "u-8", roles = List("PayrollAdmin"), issuedAt = issued))
+      bystander <-
+        get(invalidationStore, token(sub = "u-8", roles = List("PayrollAdmin"), issuedAt = issued))
     } yield {
       assertEquals(before.status, Status.Ok)
       assertEquals(after.status, Status.Unauthorized)
@@ -154,8 +158,8 @@ class TokenInvalidationSpec extends CatsEffectSuite {
   }
 
   test("a store that has not caught up answers 503, not a guess") {
-    InvalidationStore[IO](1.hour, 1.minute).flatMap { store =>
-      get(store, token(roles = List("PayrollAdmin"))).map(r =>
+    InvalidationStore[IO](1.hour, 1.minute).flatMap { invalidationStore =>
+      get(invalidationStore, token(roles = List("PayrollAdmin"))).map(r =>
         assertEquals(r.status, Status.ServiceUnavailable)
       )
     }

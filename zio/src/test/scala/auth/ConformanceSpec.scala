@@ -22,19 +22,19 @@ object ConformanceSpec extends ZIOSpecDefault {
   private val events = new AuthEvents()
 
   private def app(testCase: Conformance.Case): UIO[Routes[Any, Response]] = {
-    val denylist: TokenDenylist =
+    val tokenDenylist: TokenDenylist =
       tokenId => ZIO.suspend(ZIO.fromEither(Conformance.isRevoked(testCase.denylist, tokenId)))
-    val nonces =
+    val dpopNonceValidator =
       Option.when(testCase.setup.nonces)(DpopNonceValidator.stateless(Conformance.nonces))
     val unavailable: DpopJtiStore = (_, _) => ZIO.fail(new TimeoutException("stalled"))
     for {
-      spent <- testCase.spentProofs match {
-                 case Conformance.SpentProofs.InMemory => DpopJtiStore.inMemory
-                 case Conformance.SpentProofs.Down     => ZIO.succeed(unavailable)
-               }
-      dpop <- DpopVerifier.make(DpopConfig(), spent, nonces, events)
+      dpopJtiStore <- testCase.spentProofs match {
+                        case Conformance.SpentProofs.InMemory => DpopJtiStore.inMemory
+                        case Conformance.SpentProofs.Down     => ZIO.succeed(unavailable)
+                      }
+      dpop <- DpopVerifier.make(DpopConfig(), dpopJtiStore, dpopNonceValidator, events)
     } yield new AccessTokenAuth(
-      new AccessTokenValidator(config, keySource, denylist, events),
+      new AccessTokenValidator(config, keySource, tokenDenylist, events),
       events,
       realm = Conformance.Realm,
       policy = testCase.setup.policy,

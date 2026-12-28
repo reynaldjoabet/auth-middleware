@@ -84,11 +84,11 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     } yield Recorded(telemetry, layers.get[Tracing], reader, exporter)
   }
 
-  private def validator(recorded: Recorded, denylist: TokenDenylist) =
+  private def validator(recorded: Recorded, tokenDenylist: TokenDenylist) =
     new AccessTokenValidator(
       config,
       keySource,
-      recorded.telemetry.denylist(denylist),
+      recorded.telemetry.denylist(tokenDenylist),
       new AuthEvents(recorded.telemetry),
       telemetry = recorded.telemetry
     )
@@ -103,7 +103,7 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
   def spec = suite("AuthTelemetry")(
     test("counts and times a validation by its outcome; a rejection is not a failed span") {
       for {
-        recorded         <- recorded
+        recorded  <- recorded
         accepting  = validator(recorded, TokenDenylist.none)
         _         <- accepting.validate(sign(claims()))
         _         <- accepting.validate("not a token")
@@ -123,15 +123,15 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     test("a store that can't answer fails its span and the validation's") {
       val down: TokenDenylist = _ => ZIO.fail(new RuntimeException("down"))
       for {
-        recorded       <- recorded
-        _       <- validator(recorded, down).validate(sign(claims()))
-        lookups <- recorded.counts("auth.denylist.duration", "auth.denylist.outcome")
-        spans   <- recorded.spans
+        recorded <- recorded
+        _        <- validator(recorded, down).validate(sign(claims()))
+        lookups  <- recorded.counts("auth.denylist.duration", "auth.denylist.outcome")
+        spans    <- recorded.spans
       } yield assertTrue(lookups == Map("error" -> 1L), spans.size == 2, spans.forall(failing))
     },
     test("introspection is timed by its answer") {
       for {
-        recorded        <- recorded
+        recorded <- recorded
         _        <- recorded.telemetry.introspection(ZIO.succeed(IntrospectionResult.Inactive))
         _        <- recorded.telemetry.introspection(ZIO.succeed(IntrospectionResult.Unavailable))
         answers  <- recorded.counts("auth.introspection.duration", "auth.introspection.result")
@@ -141,7 +141,7 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     test("key fetches and the token cache are counted") {
       for {
         recorded <- recorded
-        _  = recorded.telemetry
+        _         = recorded.telemetry
               .jwksRetriever(_ => null)
               .retrieveResource(
                 java.net.URI.create("https://issuer.example/jwks").toURL
@@ -160,8 +160,8 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     test("a request's span joins the caller's trace, holds the spans inside, and fails on a 5xx") {
       val caller = "0af7651916cd43dd8448eb211c80319c"
       for {
-        recorded     <- recorded
-        inside = Handler.fromZIO(
+        recorded <- recorded
+        inside    = Handler.fromZIO(
                    recorded.telemetry
                      .introspection(ZIO.succeed(IntrospectionResult.Active))
                      .as(Response.status(Status.ServiceUnavailable))

@@ -101,9 +101,9 @@ final class DpopProofs(config: DpopConfig) {
     */
   def nonceOutcome(
       presented: Option[String],
-      result: NonceValidationResult
+      nonceValidationResult: NonceValidationResult
   ): Either[String, String] =
-    (presented, result) match {
+    (presented, nonceValidationResult) match {
       case (Some(value), NonceValidationResult.Valid) => Right(value)
       // No implementation may accept an absent nonce.
       case (None, NonceValidationResult.Valid) =>

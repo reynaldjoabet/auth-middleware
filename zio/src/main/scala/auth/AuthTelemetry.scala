@@ -51,7 +51,7 @@ trait AuthTelemetry {
       check: UIO[Either[AuthError, AuthContext]]
   ): UIO[Either[AuthError, AuthContext]]
 
-  def denylist(store: TokenDenylist): TokenDenylist
+  def denylist(tokenDenylist: TokenDenylist): TokenDenylist
 
   def introspection(check: UIO[IntrospectionResult]): UIO[IntrospectionResult]
 
@@ -95,7 +95,7 @@ object AuthTelemetry {
     def validation(
         check: UIO[Either[AuthError, AuthContext]]
     ): UIO[Either[AuthError, AuthContext]]                                       = check
-    def denylist(store: TokenDenylist): TokenDenylist                            = store
+    def denylist(tokenDenylist: TokenDenylist): TokenDenylist                    = tokenDenylist
     def introspection(check: UIO[IntrospectionResult]): UIO[IntrospectionResult] = check
     def jwksRetriever(retriever: ResourceRetriever): ResourceRetriever           = retriever
     def jwksEvent(name: String): Unit                                            = ()
@@ -218,16 +218,16 @@ object AuthTelemetry {
         }
       )(measured(check, validationDuration, Outcome)(_.fold(outcomeCode, _ => "success")))
 
-    def denylist(store: TokenDenylist): TokenDenylist = new TokenDenylist {
+    def denylist(tokenDenylist: TokenDenylist): TokenDenylist = new TokenDenylist {
 
-      override def subjects: Option[SubjectRevocations] = store.subjects
+      override def subjects: Option[SubjectRevocations] = tokenDenylist.subjects
 
       def isRevoked(tokenId: String): Task[Boolean] =
         tracing.span(
           "auth.denylist.check",
           statusMapper = StatusMapper.failureNoException[Throwable](_ => StatusCode.ERROR)
         )(
-          measured(store.isRevoked(tokenId).either, denylistDuration, DenylistOutcome)(
+          measured(tokenDenylist.isRevoked(tokenId).either, denylistDuration, DenylistOutcome)(
             _.fold(_ => "error", revoked => if (revoked) "revoked" else "allowed")
           ).absolve
         )

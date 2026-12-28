@@ -66,12 +66,12 @@ object DpopProofValidator {
     * (`cnf.jkt` comparison).
     */
   def default[F[_]: Sync](
-      config: DpopConfig,
+      dpopConfig: DpopConfig,
       events: AuthEvents[F]
   ): DpopProofValidator[F] =
     new Impl[F](
-      config,
-      new ProofHeaderJwkSelector(config.allowedAlgorithms),
+      dpopConfig,
+      new ProofHeaderJwkSelector(dpopConfig.allowedAlgorithms),
       events
     )
 
@@ -80,14 +80,14 @@ object DpopProofValidator {
     * header — for key pinning and tests.
     */
   def withKeySource[F[_]: Sync](
-      config: DpopConfig,
+      dpopConfig: DpopConfig,
       keySource: JWKSource[SecurityContext],
       events: AuthEvents[F]
   ): DpopProofValidator[F] =
     new Impl[F](
-      config,
+      dpopConfig,
       new JWSVerificationKeySelector[SecurityContext](
-        config.allowedAlgorithms.asJava,
+        dpopConfig.allowedAlgorithms.asJava,
         keySource
       ),
       events
@@ -238,10 +238,10 @@ object DpopProofValidator {
     }
 
     private def reject(
-        error: AuthError,
+        authError: AuthError,
         detail: String
     ): F[Either[AuthError, JWTClaimsSet]] =
-      events.authFailed(error, Option(detail).getOrElse("")).as(error.asLeft)
+      events.authFailed(authError, Option(detail).getOrElse("")).as(authError.asLeft)
 
   }
 

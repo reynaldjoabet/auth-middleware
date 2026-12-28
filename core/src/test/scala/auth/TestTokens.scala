@@ -43,8 +43,8 @@ object TestTokens {
       jti: Option[String] = Some("jti-abc"),
       expiresIn: FiniteDuration = 5.minutes
   ): JWTClaimsSet = {
-    val now = System.currentTimeMillis()
-    val builder   = new JWTClaimsSet.Builder()
+    val now     = System.currentTimeMillis()
+    val builder = new JWTClaimsSet.Builder()
       .issuer(iss)
       .audience(aud)
       .issueTime(new Date(now))

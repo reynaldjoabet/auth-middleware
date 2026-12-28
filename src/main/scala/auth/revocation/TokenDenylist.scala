@@ -66,7 +66,7 @@ object TokenDenylist {
     * outlive itself.
     */
   def cached[F[_]: Sync](
-      underlying: TokenDenylist[F],
+      underlyingTokenDenylist: TokenDenylist[F],
       ttl: FiniteDuration,
       maxEntries: Long
   ): F[TokenDenylist[F]] =
@@ -80,13 +80,13 @@ object TokenDenylist {
       new TokenDenylist[F] {
         // Not cached: subject cut-offs come from a local store (see
         // KafkaInvalidations), where a lookup is a map read.
-        override def subjects: Option[SubjectRevocations[F]] = underlying.subjects
+        override def subjects: Option[SubjectRevocations[F]] = underlyingTokenDenylist.subjects
 
         def isRevoked(tokenId: String): F[Boolean] =
           Sync[F].delay(Option(answers.getIfPresent(tokenId))).flatMap {
             case Some(revoked) => (revoked: Boolean).pure[F]
             case None          =>
-              underlying
+              underlyingTokenDenylist
                 .isRevoked(tokenId)
                 .flatTap(revoked => Sync[F].delay(answers.put(tokenId, revoked)))
           }

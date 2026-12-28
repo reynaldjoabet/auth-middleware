@@ -40,7 +40,7 @@ class TokenInvalidationSpec extends CatsEffectSuite {
           .withKeySource[IO](config, keySource, AuthEvents.noop[IO], invalidationStore),
         AuthEvents.noop[IO]
       )(
-        AccessTokenAuth.requireAny[IO](roles = Set(PayrollAdmin), scopes = Set(PayrollRead))(
+        AccessTokenAuth.requireAnyRole[IO](roles = Set(PayrollAdmin), scopes = Set(PayrollRead))(
           AuthedRoutes.of[AuthContext, IO] {
             case GET -> Root / "api" / "payroll" / "employees" as _ =>
               Ok("employees")
@@ -112,7 +112,7 @@ class TokenInvalidationSpec extends CatsEffectSuite {
 
   test("a policy with no role and no scope is refused when the route is built") {
     intercept[IllegalArgumentException](
-      AccessTokenAuth.requireAny[IO]()(AuthedRoutes.empty[AuthContext, IO])
+      AccessTokenAuth.requireAnyRole[IO]()(AuthedRoutes.empty[AuthContext, IO])
     )
   }
 
@@ -122,9 +122,10 @@ class TokenInvalidationSpec extends CatsEffectSuite {
     val (revoked, other) = (UUID.randomUUID().toString, UUID.randomUUID().toString)
     for {
       invalidationStore <- current
-      _                 <- invalidationStore.apply(TokenInvalidation.Token(revoked, Instant.now().plusSeconds(300)))
-      first             <- get(invalidationStore, token(roles = List("PayrollAdmin"), jti = revoked))
-      second            <- get(invalidationStore, token(roles = List("PayrollAdmin"), jti = other))
+      _                 <-
+        invalidationStore.record(TokenInvalidation.Token(revoked, Instant.now().plusSeconds(300)))
+      first  <- get(invalidationStore, token(roles = List("PayrollAdmin"), jti = revoked))
+      second <- get(invalidationStore, token(roles = List("PayrollAdmin"), jti = other))
     } yield {
       assertEquals(first.status, Status.Unauthorized)
       assert(challenge(first).contains("invalid_token"), challenge(first))
@@ -140,7 +141,8 @@ class TokenInvalidationSpec extends CatsEffectSuite {
       invalidationStore <- current
       before            <-
         get(invalidationStore, token(sub = "u-7", roles = List("PayrollAdmin"), issuedAt = issued))
-      _     <- invalidationStore.apply(TokenInvalidation.Subject("u-7", removed, Some("roles-changed")))
+      _ <-
+        invalidationStore.record(TokenInvalidation.Subject("u-7", removed, Some("roles-changed")))
       after <-
         get(invalidationStore, token(sub = "u-7", roles = List("PayrollAdmin"), issuedAt = issued))
       // The user signs in again; the new token no longer carries the role.

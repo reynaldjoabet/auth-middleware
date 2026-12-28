@@ -28,7 +28,7 @@ import _root_.pureconfig.ConfigReader
 
 final case class AppConfig(
     http: HttpServerConfig,
-    db: DbConfig,
+    db: DatabaseConfig,
     auth: AuthSettings,
     redis: RedisSettings,
     store: StoreSettings,
@@ -171,7 +171,7 @@ final case class HttpServerConfig(
   *   see [[app.infra.postgres.Database.migrate]] — a one-shot switch for adopting Flyway on a
   *   database that already has the schema.
   */
-final case class DbConfig(
+final case class DatabaseConfig(
     host: String,
     port: Int :| Interval.Closed[1, 65535],
     name: String,

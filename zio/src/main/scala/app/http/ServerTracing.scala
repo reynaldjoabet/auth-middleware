@@ -17,9 +17,11 @@ import zio.telemetry.opentelemetry.tracing.propagation.TraceContextPropagator
   */
 object ServerTracing {
 
-  private type H = Handler[Any, Response, Request, Response]
+  private type RequestHandler = Handler[Any, Response, Request, Response]
 
-  def apply(tracing: Tracing, excludedPaths: Set[String])(handler: H): H =
+  def traceRequests(tracing: Tracing, excludedPaths: Set[String])(
+      handler: RequestHandler
+  ): RequestHandler =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
       if (excludedPaths.contains(request.path.encode)) handler(request)
       else

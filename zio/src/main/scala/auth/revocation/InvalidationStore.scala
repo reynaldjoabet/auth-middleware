@@ -14,7 +14,7 @@ import zio.{Clock, Task, UIO, ZIO}
   */
 final class InvalidationStore(copy: InvalidationCopy) extends TokenDenylist {
 
-  def apply(invalidation: TokenInvalidation): UIO[Unit] = ZIO.succeed(copy.apply(invalidation))
+  def record(invalidation: TokenInvalidation): UIO[Unit] = ZIO.succeed(copy.record(invalidation))
 
   /**
     * Records that every invalidation published up to `asOf` has been applied.
@@ -24,7 +24,7 @@ final class InvalidationStore(copy: InvalidationCopy) extends TokenDenylist {
   /**
     * Caught up once, and confirmed current since: what `/ready` reports.
     */
-  val ready: UIO[Boolean] = Clock.instant.map(copy.ready)
+  val isReady: UIO[Boolean] = Clock.instant.map(copy.isReady)
 
   def isRevoked(tokenId: String): Task[Boolean] =
     Clock.instant.flatMap(now => ZIO.fromEither(copy.isRevoked(tokenId, now)))

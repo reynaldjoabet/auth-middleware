@@ -57,7 +57,7 @@ object DpopNonceValidator {
       dpopNonceStore: DpopNonceStore[F]
   ): DpopNonceValidator[F] =
     new DpopNonceValidator[F] {
-      def createNonce: F[DpopNonce] = dpopNonceStore.mint
+      def createNonce: F[DpopNonce] = dpopNonceStore.createNonce
 
       def validateNonce(presented: Option[String]): F[NonceValidationResult] =
         presented match {
@@ -71,7 +71,7 @@ object DpopNonceValidator {
 
       // The presented nonce is used up, so the client always needs another.
       def nextNonce(presented: Option[String]): F[Option[DpopNonce]] =
-        dpopNonceStore.mint.map(Some(_))
+        dpopNonceStore.createNonce.map(Some(_))
     }
 
   /**

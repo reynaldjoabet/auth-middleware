@@ -22,7 +22,7 @@ final class InvalidationStore[F[_]] private (copy: InvalidationCopy)(using F: Sy
 
   // --- writes: the feed -----------------------------------------------------
 
-  def apply(invalidation: TokenInvalidation): F[Unit] = F.delay(copy.apply(invalidation))
+  def record(invalidation: TokenInvalidation): F[Unit] = F.delay(copy.record(invalidation))
 
   /**
     * Records that every invalidation published up to `asOf` has been applied.
@@ -34,7 +34,7 @@ final class InvalidationStore[F[_]] private (copy: InvalidationCopy)(using F: Sy
   /**
     * Caught up once, and confirmed current within `maxStaleness`: what `/ready` reports.
     */
-  def ready: F[Boolean] = F.delay(copy.ready(Instant.now()))
+  def isReady: F[Boolean] = F.delay(copy.isReady(Instant.now()))
 
   def isRevoked(tokenId: String): F[Boolean] =
     F.delay(copy.isRevoked(tokenId, Instant.now())).flatMap(_.liftTo[F])

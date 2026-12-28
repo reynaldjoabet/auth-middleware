@@ -40,7 +40,7 @@ class CredentialExtractionBench {
 
   @Benchmark
   def tables(blackhole: Blackhole): Unit =
-    blackhole.consume(CredentialExtraction.fastTokenCredentials(header))
+    blackhole.consume(CredentialExtraction.parseToken68Credentials(header))
 
   @Benchmark
   def charRanges(blackhole: Blackhole): Unit =
@@ -48,7 +48,7 @@ class CredentialExtractionBench {
 
   @Benchmark
   def tablesRejected(blackhole: Blackhole): Unit =
-    blackhole.consume(CredentialExtraction.fastTokenCredentials(rejected))
+    blackhole.consume(CredentialExtraction.parseToken68Credentials(rejected))
 
   @Benchmark
   def charRangesRejected(blackhole: Blackhole): Unit =
@@ -66,14 +66,14 @@ object CredentialExtractionBench {
   private def isTchar(c: Char): Boolean =
     isAlpha(c) || isDigit(c) || "!#$%&'*+-.^_`|~".indexOf(c.toInt) >= 0
 
-  private def isT68(c: Char): Boolean =
+  private def isToken68Char(c: Char): Boolean =
     isAlpha(c) || isDigit(c) || c == '-' || c == '.' || c == '_' || c == '~' || c == '+' || c == '/'
 
   private def isToken(s: String): Boolean = s.nonEmpty && s.forall(isTchar)
 
   private def isToken68(s: String): Boolean = {
     var i = 0
-    while (i < s.length && isT68(s.charAt(i))) i += 1
+    while (i < s.length && isToken68Char(s.charAt(i))) i += 1
     if (i == 0) false
     else {
       while (i < s.length && s.charAt(i) == '=') i += 1

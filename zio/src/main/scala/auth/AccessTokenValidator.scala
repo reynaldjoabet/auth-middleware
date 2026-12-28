@@ -31,10 +31,12 @@ final class AccessTokenValidator(
 ) {
 
   private val processor = TokenVerification.processor(config, keySource)
-  private val verified  = TokenVerification.verifiedTokenCache(config, telemetry.tokenCacheStats)
+
+  private val verified =
+    TokenVerification.verifiedTokenCache(config, telemetry.verifiedTokenCacheStats)
 
   def validate(token: String): UIO[Either[AuthError, AuthContext]] =
-    telemetry.validation(decide(token))
+    telemetry.measureValidation(decide(token))
 
   private def decide(token: String): UIO[Either[AuthError, AuthContext]] =
     if (token.length > config.maxTokenLength)
@@ -116,7 +118,7 @@ final class AccessTokenValidator(
     introspection match {
       case None      => accept(context)
       case Some(ask) =>
-        telemetry.introspection(ask.check(token)).flatMap {
+        telemetry.measureIntrospection(ask.check(token)).flatMap {
           case IntrospectionResult.Active   => accept(context)
           case IntrospectionResult.Inactive =>
             reject(AuthError.InvalidToken.Revoked, "introspection reports token inactive")
@@ -126,9 +128,9 @@ final class AccessTokenValidator(
     }
 
   private def accept(context: AuthContext): UIO[Either[AuthError, AuthContext]] =
-    events.succeeded(context).as(Right(context))
+    events.authSucceeded(context).as(Right(context))
 
   private def reject(authError: AuthError, detail: String): UIO[Either[AuthError, AuthContext]] =
-    events.failed(authError, Option(detail).getOrElse("")).as(Left(authError))
+    events.authFailed(authError, Option(detail).getOrElse("")).as(Left(authError))
 
 }

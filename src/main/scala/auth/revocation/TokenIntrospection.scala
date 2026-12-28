@@ -172,7 +172,9 @@ object TokenIntrospection {
             .flatMap(client.run(_).use { response =>
               response
                 .as[String]
-                .flatMap(body => Async[F].blocking(exchange.answer(response.status.code, body)))
+                .flatMap(body =>
+                  Async[F].blocking(exchange.readResponse(response.status.code, body))
+                )
             })
             .timeout(introspectionConfig.requestTimeout)
             .handleError(_ => Result.Unavailable)

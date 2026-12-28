@@ -190,7 +190,7 @@ object AuthTelemetry {
                  .delay(cacheStats.snapshot().evictionCount)
                  .flatMap(measurement.record(_))
              }
-    } yield new Otel[F](
+    } yield new OtelAuthTelemetry[F](
       dispatcher,
       validation,
       denylist,
@@ -212,7 +212,7 @@ object AuthTelemetry {
       .withExplicitBucketBoundaries(DurationBuckets)
       .create
 
-  private final class Otel[F[_]: Async: Tracer](
+  private final class OtelAuthTelemetry[F[_]: Async: Tracer](
       dispatcher: Dispatcher[F],
       validationDuration: Histogram[F, Double],
       denylistDuration: Histogram[F, Double],

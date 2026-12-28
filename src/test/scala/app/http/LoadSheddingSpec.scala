@@ -27,7 +27,7 @@ class LoadSheddingSpec extends CatsEffectSuite {
       entered <- CountDownLatch[IO](2)
       release <- Deferred[IO, Unit]
       shed    <- Ref.of[IO, Int](0)
-      app     <- LoadShedding.httpApp[IO](2, Set("/health"), shed.update(_ + 1))(
+      app     <- LoadShedding.limitInFlight[IO](2, Set("/health"), shed.update(_ + 1))(
                stalled(entered, release)
              )
       held   <- List.fill(2)(app.run(me).start).sequence
@@ -48,7 +48,7 @@ class LoadSheddingSpec extends CatsEffectSuite {
     for {
       entered <- CountDownLatch[IO](1)
       release <- Deferred[IO, Unit]
-      app     <- LoadShedding.httpApp[IO](1, Set("/health"), IO.unit)(
+      app     <- LoadShedding.limitInFlight[IO](1, Set("/health"), IO.unit)(
                HttpApp[IO] { req =>
                  if (req.uri.path.renderString == "/health") IO.pure(Response[IO](Status.Ok))
                  else stalled(entered, release)(req)
@@ -71,7 +71,7 @@ class LoadSheddingSpec extends CatsEffectSuite {
   test("a permit is returned when the handler fails") {
     for {
       calls <- Ref.of[IO, Int](0)
-      app   <- LoadShedding.httpApp[IO](1, Set.empty, IO.unit)(
+      app   <- LoadShedding.limitInFlight[IO](1, Set.empty, IO.unit)(
                HttpApp[IO](_ => calls.update(_ + 1) *> IO.raiseError(new RuntimeException("boom")))
              )
       _ <- app.run(me).attempt

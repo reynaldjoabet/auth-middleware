@@ -43,10 +43,10 @@ object TokenIntrospection {
           .maximumSize(cacheMaxEntries)
           .build[String, IntrospectionResult]()
       )
-      new Live(httpClient, endpoint, exchange, answers, waiting)
+      new HttpTokenIntrospection(httpClient, endpoint, exchange, answers, waiting)
     }
 
-  private final class Live(
+  private final class HttpTokenIntrospection(
       client: CommonHttpClient,
       endpoint: URL,
       exchange: IntrospectionExchange,
@@ -59,14 +59,14 @@ object TokenIntrospection {
         val key = TokenVerification.tokenKey(token)
         answers.flatMap(cache => Option(cache.getIfPresent(key))) match {
           case Some(answer) => ZIO.succeed(answer)
-          case None         => shared(key, token)
+          case None         => coalesced(key, token)
         }
       }
 
     // The first request for a token makes the call; the others wait for its
     // answer. It always gives one, "unavailable" if it was interrupted, so
     // that nobody waits forever.
-    private def shared(key: String, token: String): UIO[IntrospectionResult] =
+    private def coalesced(key: String, token: String): UIO[IntrospectionResult] =
       ZIO.uninterruptibleMask { restore =>
         Promise.make[Nothing, IntrospectionResult].flatMap { mine =>
           waiting
@@ -79,7 +79,7 @@ object TokenIntrospection {
             .flatMap {
               case Some(theirs) => restore(theirs.await)
               case None         =>
-                restore(ask(token).tap(remember(key, _))).onExit(exit =>
+                restore(introspect(token).tap(remember(key, _))).onExit(exit =>
                   waiting.update(_ - key) *>
                     mine.succeed(exit.getOrElse(_ => IntrospectionResult.Unavailable))
                 )
@@ -96,13 +96,14 @@ object TokenIntrospection {
         .unit
 
     // Never sent twice: a POST may already have been handled.
-    private def ask(token: String): UIO[IntrospectionResult] =
+    private def introspect(token: String): UIO[IntrospectionResult] =
       (for {
         form  <- ZIO.attempt(exchange.form(token))
         reply <- client.send(request(form)).mapError(unanswered)
         // Blocking: checking a signed answer may fetch the server's keys.
-        introspectionResult <- ZIO.attemptBlocking(exchange.answer(reply.status.code, reply.body))
-        _                   <- (ZIO.logWarning("Introspection gave no usable answer") @@
+        introspectionResult <-
+          ZIO.attemptBlocking(exchange.readResponse(reply.status.code, reply.body))
+        _ <- (ZIO.logWarning("Introspection gave no usable answer") @@
                ZIOAspect.annotated("status", reply.status.code.toString))
                .when(introspectionResult == IntrospectionResult.Unavailable)
       } yield introspectionResult).catchAllCause(cause =>

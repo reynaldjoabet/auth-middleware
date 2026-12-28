@@ -112,7 +112,7 @@ class AuthorizationSpec extends CatsEffectSuite {
         AuthEvents.noop[IO]
       )(
         AccessTokenAuth.requireTenant[IO](tenantOf)(
-          AccessTokenAuth.requireAny[IO](roles = Set(PayrollAdmin), scopes = Set(PayrollRead))(
+          AccessTokenAuth.requireAnyRole[IO](roles = Set(PayrollAdmin), scopes = Set(PayrollRead))(
             AccessTokenAuth.requirePermission[IO](accessEvaluator, "can_read", employeeOf)(employee)
           )
         )

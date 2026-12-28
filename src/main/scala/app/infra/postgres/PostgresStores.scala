@@ -12,7 +12,7 @@ import fs2.io.net.Network
 import auth.dpop.{DpopJtiStore, DpopNonceStore}
 import auth.revocation.TokenDenylist
 import auth.DpopNonce
-import app.config.{DbConfig, PostgresStoreSettings}
+import app.config.{DatabaseConfig, PostgresStoreSettings}
 import app.infra.SharedStores
 import com.nimbusds.openid.connect.sdk.Nonce
 import org.slf4j.LoggerFactory
@@ -63,12 +63,12 @@ object PostgresStores {
     * background.
     */
   def resource[F[_]: Async: Network: Console](
-      dbConfig: DbConfig,
+      databaseConfig: DatabaseConfig,
       postgresStoreSettings: PostgresStoreSettings
   ): Resource[F, SharedStores[F]] =
     for {
       sessionPool <- SessionPool.resource[F](
-                       session(dbConfig, postgresStoreSettings),
+                       session(databaseConfig, postgresStoreSettings),
                        postgresStoreSettings.sessions,
                        postgresStoreSettings.commandTimeout
                      )
@@ -78,7 +78,7 @@ object PostgresStores {
       // take one from a request).
       sweepingSessionPool <-
         SessionPool.resource[F](
-          session(dbConfig, postgresStoreSettings.copy(commandTimeout = Sweeper.Timeout)),
+          session(databaseConfig, postgresStoreSettings.copy(commandTimeout = Sweeper.Timeout)),
           size = 1,
           Sweeper.Timeout
         )
@@ -90,7 +90,7 @@ object PostgresStores {
     * already given up on, which frees the session: see [[SessionPool]].
     */
   def session[F[_]: Async: Network: Console](
-      dbConfig: DbConfig,
+      databaseConfig: DatabaseConfig,
       postgresStoreSettings: PostgresStoreSettings
   ): Resource[F, Session[F]] = {
     // Skunk traces and meters every statement; the stores already report
@@ -99,10 +99,10 @@ object PostgresStores {
     given MeterProvider[F]  = MeterProvider.noop[F]
     Session
       .Builder[F]
-      .withHost(dbConfig.host)
-      .withPort(dbConfig.port)
-      .withUserAndPassword(dbConfig.user, dbConfig.password.value)
-      .withDatabase(dbConfig.name)
+      .withHost(databaseConfig.host)
+      .withPort(databaseConfig.port)
+      .withUserAndPassword(databaseConfig.user, databaseConfig.password.value)
+      .withDatabase(databaseConfig.name)
       .withConnectionParameters(
         Session.DefaultConnectionParameters ++ Map(
           "application_name"   -> "auth-middleware-store",
@@ -130,7 +130,7 @@ object PostgresStores {
 
   // An expired row is taken over rather than blocking the insert, so a jti
   // that is spent again after its retention reads the same as a fresh one.
-  private val spendJtis: Query[(Arr[String], Arr[Long]), String] =
+  private val insertUnusedJtis: Query[(Arr[String], Arr[Long]), String] =
     sql"""INSERT INTO auth.dpop_spent_jtis (jti, expires_at)
           SELECT k, now() + ms * interval '1 millisecond'
           FROM unnest($_text, $_int8) AS t(k, ms)
@@ -138,7 +138,7 @@ object PostgresStores {
             WHERE auth.dpop_spent_jtis.expires_at <= now()
           RETURNING jti""".query(text)
 
-  private val mintNonces: Command[(Arr[String], Arr[Long])] =
+  private val insertNonces: Command[(Arr[String], Arr[Long])] =
     sql"""INSERT INTO auth.dpop_nonces (nonce, expires_at)
           SELECT n, now() + ms * interval '1 millisecond'
           FROM unnest($_text, $_int8) AS t(n, ms)""".command
@@ -214,11 +214,11 @@ object PostgresStores {
                    }
         spent <- batcher[(String, FiniteDuration), Boolean] { (session, items) =>
                    session
-                     .execute(spendJtis)(sortedDistinct(items))
+                     .execute(insertUnusedJtis)(sortedDistinct(items))
                      .map(firstOccurrences(items.map(_._1), _))
                  }
         minted <- batcher[(String, FiniteDuration), Unit] { (session, items) =>
-                    session.execute(mintNonces)(sortedDistinct(items)).as(items.as(()))
+                    session.execute(insertNonces)(sortedDistinct(items)).as(items.as(()))
                   }
         consumed <- batcher[String, Boolean] { (session, nonces) =>
                       session
@@ -233,7 +233,7 @@ object PostgresStores {
         },
         ttl =>
           new DpopNonceStore[F] {
-            def mint: F[DpopNonce] =
+            def createNonce: F[DpopNonce] =
               Async[F].delay(new Nonce().getValue).flatMap { value =>
                 // Generated base64url, so it always has the shape of a DpopNonce.
                 minted((value, ttl)).as(DpopNonce.assume(value))

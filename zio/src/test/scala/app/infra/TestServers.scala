@@ -2,8 +2,8 @@ package app.infra
 
 import java.util.UUID
 
-import auth.{DbName, DbUser}
-import auth.{DbSettings, HostName, Port}
+import auth.{DatabaseName, DatabaseUser}
+import auth.{DatabaseSettings, HostName, Port}
 import org.flywaydb.core.Flyway
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.kafka.KafkaContainer
@@ -70,7 +70,7 @@ object TestServers {
   /**
     * A database of the test's own: a copy with the migrations applied, or an empty one.
     */
-  def database(migrated: Boolean = true): ZIO[Scope, Throwable, DbSettings] = {
+  def database(migrated: Boolean = true): ZIO[Scope, Throwable, DatabaseSettings] = {
     val name = s"test_${UUID.randomUUID().toString.replace("-", "")}"
     val from = if (migrated) Template else "template1"
     ZIO
@@ -78,11 +78,11 @@ object TestServers {
         ZIO.attemptBlocking(execute(postgres, s"CREATE DATABASE $name TEMPLATE $from"))
       )(_ => ZIO.attemptBlocking(execute(postgres, s"DROP DATABASE $name WITH (FORCE)")).orDie)
       .as(
-        DbSettings(
+        DatabaseSettings(
           HostName.assume(postgres.getHost),
           Port.assume(postgres.getMappedPort(5432).intValue),
-          DbName.assume(name),
-          DbUser.assume(postgres.getUsername),
+          DatabaseName.assume(name),
+          DatabaseUser.assume(postgres.getUsername),
           Some(Config.Secret(postgres.getPassword))
         )
       )

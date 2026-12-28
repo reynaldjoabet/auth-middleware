@@ -13,14 +13,14 @@ class InvalidationCopySpec extends FunSuite {
 
   private def revokedToken(): InvalidationCopy = {
     val copy = new InvalidationCopy(1.hour, maxStaleness = 30.seconds)
-    copy.apply(TokenInvalidation.Token("a", now.plusSeconds(60)))
-    copy.apply(TokenInvalidation.Subject("u", now, None))
+    copy.record(TokenInvalidation.Token("a", now.plusSeconds(60)))
+    copy.record(TokenInvalidation.Subject("u", now, None))
     copy
   }
 
   test("refuses to answer before the first catch-up, even about a token it knows") {
     val copy = revokedToken()
-    assert(!copy.ready(now))
+    assert(!copy.isReady(now))
     assert(copy.isRevoked("a", now).isLeft)
     assert(copy.revokedBefore("u", now).isLeft)
   }
@@ -32,10 +32,10 @@ class InvalidationCopySpec extends FunSuite {
     assertEquals(copy.isRevoked("a", atLimit), Right(true))
     assertEquals(copy.isRevoked("b", atLimit), Right(false))
     assertEquals(copy.revokedBefore("u", atLimit), Right(Some(now)))
-    assert(copy.ready(atLimit))
+    assert(copy.isReady(atLimit))
     assert(copy.isRevoked("a", past).isLeft)
     assert(copy.revokedBefore("u", past).isLeft)
-    assert(!copy.ready(past))
+    assert(!copy.isReady(past))
   }
 
   test("a token issued in the cut-off's second counts as revoked; the next second does not") {

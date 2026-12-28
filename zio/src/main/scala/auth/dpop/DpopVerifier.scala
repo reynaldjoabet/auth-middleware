@@ -11,17 +11,17 @@ import zio.http.Request
   *   1. with `dpopNonceValidator` set, a proof without a valid nonce of ours is answered with a
   *      `use_dpop_nonce` challenge
   *   1. the proof is verified against the request, the token and the key the token is bound to
-  *   1. its `jti` is spent in `spentProofs`, so that it can't be used again
+  *   1. its `jti` is marked used in `usedProofs`, so that it can't be used again
   *
   * A store that can't answer fails the request closed with `503`.
   *
-  * @param dpopNonceValidator
+  * @param nonces
   *   without nonces, a proof an attacker keeps from reaching this service can be replayed later;
   *   see [[SenderConstraintPolicy]]
   */
 final class DpopVerifier(
     proofs: DpopProofs,
-    spentProofs: DpopJtiStore,
+    usedProofs: DpopJtiStore,
     val nonces: Option[DpopNonceValidator],
     events: AuthEvents
 ) {
@@ -48,7 +48,7 @@ final class DpopVerifier(
                  nonce
                )
              )
-      first <- spentProofs
+      first <- usedProofs
                  .markUsed(key, proofs.retention)
                  .catchAll(e => unavailable("DPoP jti store", e))
       _ <- refuse(
@@ -90,7 +90,7 @@ final class DpopVerifier(
               .flatMap { fresh =>
                 // A challenge is a normal part of the protocol, not a failure.
                 val authError = AuthError.UseDpopNonce(fresh)
-                events.challenged(authError, detail) *> ZIO.fail(authError)
+                events.challengeIssued(authError, detail) *> ZIO.fail(authError)
               }
         }
       )
@@ -104,7 +104,7 @@ final class DpopVerifier(
     refuse(AuthError.ValidationUnavailable, s"$store unavailable: ${error.getMessage}")
 
   private def refuse(authError: AuthError, detail: String): IO[AuthError, Nothing] =
-    events.failed(authError, detail) *> ZIO.fail(authError)
+    events.authFailed(authError, detail) *> ZIO.fail(authError)
 
 }
 
@@ -112,12 +112,12 @@ object DpopVerifier {
 
   def make(
       dpopConfig: DpopConfig,
-      spentProofs: DpopJtiStore,
+      usedProofs: DpopJtiStore,
       dpopNonceValidator: Option[DpopNonceValidator],
       authEvents: AuthEvents
   ): UIO[DpopVerifier] =
     ZIO.succeed(
-      new DpopVerifier(new DpopProofs(dpopConfig), spentProofs, dpopNonceValidator, authEvents)
+      new DpopVerifier(new DpopProofs(dpopConfig), usedProofs, dpopNonceValidator, authEvents)
     )
 
 }

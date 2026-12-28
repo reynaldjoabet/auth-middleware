@@ -33,14 +33,14 @@ trait DpopJtiStore[F[_]] {
 object DpopJtiStore {
 
   /**
-    * Per-node, in-memory store ([[SpentJtis]]) — correct for a single node only. Behind a load
+    * Per-node, in-memory store ([[UsedJtis]]) — correct for a single node only. Behind a load
     * balancer use a shared store (see `app.infra.redis.RedisDpopJtiStore`), or a replay sent to a
     * different node is accepted.
     */
   def inMemory[F[_]: Sync]: F[DpopJtiStore[F]] =
     Sync[F].delay {
-      val spentJtis = new SpentJtis
-      (key, retention) => Sync[F].delay(spentJtis.markUsed(key, retention))
+      val usedJtis = new UsedJtis
+      (key, retention) => Sync[F].delay(usedJtis.markUsed(key, retention))
     }
 
 }

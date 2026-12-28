@@ -88,7 +88,7 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     new AccessTokenValidator(
       config,
       keySource,
-      recorded.telemetry.denylist(tokenDenylist),
+      recorded.telemetry.instrumentDenylist(tokenDenylist),
       new AuthEvents(recorded.telemetry),
       telemetry = recorded.telemetry
     )
@@ -132,8 +132,8 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     test("introspection is timed by its answer") {
       for {
         recorded <- recorded
-        _        <- recorded.telemetry.introspection(ZIO.succeed(IntrospectionResult.Inactive))
-        _        <- recorded.telemetry.introspection(ZIO.succeed(IntrospectionResult.Unavailable))
+        _        <- recorded.telemetry.measureIntrospection(ZIO.succeed(IntrospectionResult.Inactive))
+        _        <- recorded.telemetry.measureIntrospection(ZIO.succeed(IntrospectionResult.Unavailable))
         answers  <- recorded.counts("auth.introspection.duration", "auth.introspection.result")
         failures <- recorded.spans.map(_.count(failing))
       } yield assertTrue(answers == Map("inactive" -> 1L, "unavailable" -> 1L), failures == 1)
@@ -142,12 +142,12 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
       for {
         recorded <- recorded
         _         = recorded.telemetry
-              .jwksRetriever(_ => null)
+              .instrumentJwksRetriever(_ => null)
               .retrieveResource(
                 java.net.URI.create("https://issuer.example/jwks").toURL
               )
-        _        = recorded.telemetry.jwksEvent("outage")
-        _        = recorded.telemetry.tokenCacheStats.foreach(_.recordHits(3))
+        _        = recorded.telemetry.countJwksEvent("outage")
+        _        = recorded.telemetry.verifiedTokenCacheStats.foreach(_.recordHits(3))
         fetches <- recorded.counts("auth.jwks.fetch.duration", "auth.jwks.outcome")
         events  <- recorded.counts("auth.jwks.events", "auth.jwks.event")
         cache   <- recorded.counts("auth.token_cache.lookups", "result")
@@ -163,10 +163,10 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
         recorded <- recorded
         inside    = Handler.fromZIO(
                    recorded.telemetry
-                     .introspection(ZIO.succeed(IntrospectionResult.Active))
+                     .measureIntrospection(ZIO.succeed(IntrospectionResult.Active))
                      .as(Response.status(Status.ServiceUnavailable))
                  )
-        traced = ServerTracing(recorded.tracing, HttpApi.ProbePaths)(inside)
+        traced = ServerTracing.traceRequests(recorded.tracing, HttpApi.ProbePaths)(inside)
         call   = (request: Request) => ZIO.scoped(traced.runZIO(request).merge): Task[Response]
         _     <- call(get("/me").addHeader("traceparent", s"00-$caller-b7ad6b7169203331-01"))
         spans <- recorded.spans

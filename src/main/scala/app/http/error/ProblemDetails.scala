@@ -8,7 +8,7 @@ import org.http4s.MediaType
   * lives in the http layer, never in `domain`.
   */
 final case class ProblemDetails(
-    tpe: String,
+    problemType: String,
     title: String,
     status: Int,
     detail: Option[String] = None,
@@ -25,7 +25,7 @@ object ProblemDetails {
     */
   val MediaTypeProblemJson: MediaType = MediaType.application.`problem+json`
 
-  // `tpe` is serialized as the RFC 7807 `type` member.
+  // `problemType` is serialized as the RFC 7807 `type` member.
   given Encoder[ProblemDetails] =
     Encoder.forProduct6(
       "type",
@@ -34,6 +34,6 @@ object ProblemDetails {
       "detail",
       "instance",
       "code"
-    )(p => (p.tpe, p.title, p.status, p.detail, p.instance, p.code))
+    )(p => (p.problemType, p.title, p.status, p.detail, p.instance, p.code))
 
 }

@@ -153,7 +153,7 @@ object Server {
       // Shedding is outermost so an overloaded node spends almost nothing on
       // a request it will refuse; the timeout bounds everything beneath it.
       httpApp <- Resource.eval(
-                   LoadShedding.httpApp[F](
+                   LoadShedding.limitInFlight[F](
                      appConfig.http.maxInFlight,
                      ServerTracing.DefaultExcludedPaths,
                      onShed.getOrElse(Async[F].unit)

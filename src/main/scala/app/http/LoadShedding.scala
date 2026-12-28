@@ -28,7 +28,7 @@ import org.typelevel.ci.*
   */
 object LoadShedding {
 
-  def httpApp[F[_]: Concurrent](
+  def limitInFlight[F[_]: Concurrent](
       maxInFlight: Int,
       exemptPaths: Set[String],
       onShed: F[Unit]

@@ -42,7 +42,7 @@ final class StatelessNonces(
     random.nextBytes(iv)
     val cipher = Cipher.getInstance(Transformation)
     cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TagBits, iv))
-    cipher.updateAAD(Purpose)
+    cipher.updateAAD(AssociatedData)
     val sealedTime =
       cipher.doFinal(now.getEpochSecond.toString.getBytes(StandardCharsets.US_ASCII))
     // base64url of 12 + ~26 bytes is about 51 characters, inside DpopNonce's rule.
@@ -76,7 +76,7 @@ final class StatelessNonces(
   private def acceptedAge(value: String, now: Instant): Option[Long] =
     decode(value)
       .flatMap(in =>
-        acceptedKeys.iterator.map(open(_, in)).collectFirst { case Some(seconds) => seconds }
+        acceptedKeys.iterator.map(decrypt(_, in)).collectFirst { case Some(seconds) => seconds }
       )
       .map(now.getEpochSecond - _)
       .filter(age => age <= lifetime.toSeconds && -age <= forwardSkew.toSeconds)
@@ -94,7 +94,7 @@ object StatelessNonces {
     * Authenticated with every nonce, so that a ciphertext made with the same key for another
     * purpose never verifies as a nonce.
     */
-  private val Purpose = "auth.dpop.nonce".getBytes(StandardCharsets.US_ASCII)
+  private val AssociatedData = "auth.dpop.nonce".getBytes(StandardCharsets.US_ASCII)
 
   /**
     * A fresh 256-bit key, for one node only: no other node can check its nonces, and they die with
@@ -113,11 +113,11 @@ object StatelessNonces {
       catch { case _: IllegalArgumentException => None }
 
   // `None` for a forged nonce or one made with another key: the tag doesn't match.
-  private def open(key: SecretKey, in: Array[Byte]): Option[Long] =
+  private def decrypt(key: SecretKey, in: Array[Byte]): Option[Long] =
     try {
       val cipher = Cipher.getInstance(Transformation)
       cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TagBits, in, 0, IvBytes))
-      cipher.updateAAD(Purpose)
+      cipher.updateAAD(AssociatedData)
       val plaintext = cipher.doFinal(in, IvBytes, in.length - IvBytes)
       new String(plaintext, StandardCharsets.US_ASCII).toLongOption
     } catch { case _: GeneralSecurityException => None }

@@ -16,7 +16,7 @@ object AuthEventsSpec extends ZIOSpecDefault {
   def spec: Spec[Any, Any] = suite("AuthEvents")(
     test("a rejection has a constant message, and its details and the caller's as annotations") {
       lines(
-        new AuthEvents().failed(AuthError.InvalidToken.Revoked, "jti 1 is denylisted") @@
+        new AuthEvents().authFailed(AuthError.InvalidToken.Revoked, "jti 1 is denylisted") @@
           LogContext.details("requestId" -> "r-1")
       ).map(logged =>
         assertTrue(
@@ -32,7 +32,7 @@ object AuthEventsSpec extends ZIOSpecDefault {
       )
     },
     test("an availability problem is an error") {
-      lines(new AuthEvents().failed(AuthError.ValidationUnavailable, "stalled")).map(logged =>
+      lines(new AuthEvents().authFailed(AuthError.ValidationUnavailable, "stalled")).map(logged =>
         assertTrue(
           logged.map(_.message()) == Chunk("Token validation unavailable"),
           logged.map(_.logLevel) == Chunk(LogLevel.Error),
@@ -43,8 +43,8 @@ object AuthEventsSpec extends ZIOSpecDefault {
     test("rejections over the limit are not logged, and don't use up the limit of errors") {
       val authEvents = new AuthEvents(maxLinesPerSecond = 2)
       lines(
-        authEvents.failed(AuthError.MissingToken, "none").repeatN(9) *>
-          authEvents.failed(AuthError.ValidationUnavailable, "stalled")
+        authEvents.authFailed(AuthError.MissingToken, "none").repeatN(9) *>
+          authEvents.authFailed(AuthError.ValidationUnavailable, "stalled")
       ).map(logged =>
         assertTrue(
           logged.count(_.logLevel == LogLevel.Info) == 2,

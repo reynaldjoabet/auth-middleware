@@ -75,7 +75,7 @@ object Main extends ZIOAppDefault {
   ): JWKSource[SecurityContext] =
     TokenVerification.keySource(
       tokens,
-      Some(telemetry.jwksRetriever(TokenVerification.retrieverFor(tokens))),
+      Some(telemetry.instrumentJwksRetriever(TokenVerification.retrieverFor(tokens))),
       telemetry.jwksCacheListener,
       telemetry.jwksRetryListener,
       telemetry.jwksOutageListener
@@ -106,7 +106,8 @@ object Main extends ZIOAppDefault {
       // The feed's answers come from memory: a cache would only delay revocations.
       tokenDenylist = feed.getOrElse {
                         // Beneath the cache, so the metrics count real lookups only.
-                        val measuredTokenDenylist = telemetry.denylist(sharedStores.denylist)
+                        val measuredTokenDenylist =
+                          telemetry.instrumentDenylist(sharedStores.denylist)
                         if (tokens.revocationCacheTtl.length > 0)
                           TokenDenylist.cached(
                             measuredTokenDenylist,
@@ -150,7 +151,7 @@ object Main extends ZIOAppDefault {
                HttpApi.routes(
                  authentication,
                  serviceConfig.http,
-                 isReady = feed.fold(ZIO.succeed(true))(_.ready),
+                 isReady = feed.fold(ZIO.succeed(true))(_.isReady),
                  draining = draining,
                  tracing = Some(tracing),
                  shed = shed.inc()
@@ -164,8 +165,9 @@ object Main extends ZIOAppDefault {
       keySource: JWKSource[SecurityContext]
   ): ZIO[Scope, Throwable, Option[TokenIntrospection]] =
     for {
-      server <- ZIO.fromEither(auth.introspection.server(auth.issuer)).mapError(new Exception(_))
-      made   <- ZIO.foreach(server) { (endpoint, introspectionClient) =>
+      server <-
+        ZIO.fromEither(auth.introspection.endpointAndClient(auth.issuer)).mapError(new Exception(_))
+      made <- ZIO.foreach(server) { (endpoint, introspectionClient) =>
                 val signedAnswers = Option.when(auth.introspection.jwtResponse)(
                   JwtIntrospectionResponse(auth.issuer.value, Set(auth.audience), keySource)
                 )

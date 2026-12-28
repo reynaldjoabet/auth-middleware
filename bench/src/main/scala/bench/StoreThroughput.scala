@@ -62,7 +62,7 @@ object StoreThroughput extends IOApp {
     val rounds    = args.lift(3).fold(3)(_.toInt)
     val fibers    = args.lift(4).fold(48)(_.toInt)
 
-    val databaseConfig = DbConfig(
+    val databaseConfig = DatabaseConfig(
       host = "127.0.0.1",
       port = pgPort.refineUnsafe[Interval.Closed[1, 65535]],
       name = "auth",
@@ -144,7 +144,7 @@ object StoreThroughput extends IOApp {
           else UUID.randomUUID().toString
         }.flatMap(sharedStores.denylist.isRevoked(_).void),
         "spend" -> sharedStores.jtis.markUsed(UUID.randomUUID().toString, 60.seconds).void,
-        "nonce" -> dpopNonceStore.mint.flatMap(n => dpopNonceStore.consume(n.value)).void
+        "nonce" -> dpopNonceStore.createNonce.flatMap(n => dpopNonceStore.consume(n.value)).void
       )
     }
 

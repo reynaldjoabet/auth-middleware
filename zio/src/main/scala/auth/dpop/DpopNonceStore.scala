@@ -11,7 +11,7 @@ trait DpopNonceStore {
   /**
     * Creates and records a fresh nonce.
     */
-  def mint: Task[DpopNonce]
+  def createNonce: Task[DpopNonce]
 
   /**
     * Atomically uses up a presented nonce: `true` only for the first use of a value this store

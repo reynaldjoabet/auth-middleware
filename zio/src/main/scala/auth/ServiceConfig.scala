@@ -46,13 +46,13 @@ final case class ServiceConfig(
     auth: AuthSettings,
     store: StoreSettings,
     revocation: RevocationSettings,
-    db: DbSettings,
+    db: DatabaseSettings,
     redis: RedisSettings
 )
 
 object ServiceConfig {
 
-  val descriptor: Config[ServiceConfig] =
+  val config: Config[ServiceConfig] =
     deriveConfig[ServiceConfig].mapOrFail(validate).nested("app")
 
   private def validate(serviceConfig: ServiceConfig): Either[Config.Error, ServiceConfig] =
@@ -70,7 +70,7 @@ object ServiceConfig {
     TypesafeConfigProvider
       .fromResourcePathZIO()
       .mapError(e => Config.Error.InvalidData(message = e.getMessage))
-      .flatMap(from)
+      .flatMap(loadFrom)
 
   /**
     * [[load]], once, at startup.
@@ -80,7 +80,7 @@ object ServiceConfig {
   /**
     * For tests: the same descriptor over another source.
     */
-  def from(provider: ConfigProvider): IO[Config.Error, ServiceConfig] = provider.load(descriptor)
+  def loadFrom(provider: ConfigProvider): IO[Config.Error, ServiceConfig] = provider.load(config)
 
 }
 
@@ -105,11 +105,11 @@ object IntrospectionEndpoint extends RefinedSubtype[String, HttpsUriNoFragment]
 type IntrospectionClientId = IntrospectionClientId.T
 object IntrospectionClientId extends RefinedSubtype[String, NonBlank]
 
-type DbName = DbName.T
-object DbName extends RefinedSubtype[String, NonBlank]
+type DatabaseName = DatabaseName.T
+object DatabaseName extends RefinedSubtype[String, NonBlank]
 
-type DbUser = DbUser.T
-object DbUser extends RefinedSubtype[String, NonBlank]
+type DatabaseUser = DatabaseUser.T
+object DatabaseUser extends RefinedSubtype[String, NonBlank]
 
 type StoreSessions = StoreSessions.T
 object StoreSessions extends RefinedSubtype[Int, Positive]
@@ -257,7 +257,7 @@ object AuthSettings {
 
   // Trusting the header from every peer would let anyone who reaches the service
   // directly present the certificate of a stolen token.
-  private def proxiesNamed(authSettings: AuthSettings): Either[String, Unit] =
+  private def requireTrustedProxies(authSettings: AuthSettings): Either[String, Unit] =
     Either.cond(
       authSettings.mtlsForwardedCertHeader.isEmpty || authSettings.mtlsTrustedProxies.nonEmpty,
       (),
@@ -267,9 +267,9 @@ object AuthSettings {
 
   private def validate(authSettings: AuthSettings): Either[Config.Error, AuthSettings] =
     (for {
-      _ <- proxiesNamed(authSettings)
+      _ <- requireTrustedProxies(authSettings)
       _ <- authSettings.introspection
-             .server(authSettings.issuer)
+             .endpointAndClient(authSettings.issuer)
              .left
              .map(missing => s"introspection.$missing is required when introspection is enabled")
     } yield authSettings).left.map(message => Config.Error.InvalidData(message = message))
@@ -375,7 +375,9 @@ final case class IntrospectionSettings(
     * @param issuer
     *   the authorization server's issuer identifier, the only audience of a client assertion
     */
-  def server(issuer: Issuer): Either[String, Option[(IntrospectionEndpoint, IntrospectionClient)]] =
+  def endpointAndClient(
+      issuer: Issuer
+  ): Either[String, Option[(IntrospectionEndpoint, IntrospectionClient)]] =
     if (!enabled) Right(None)
     else
       for {
@@ -465,7 +467,7 @@ final case class CacheSettings(
 
 /**
   * Where the auth state that nodes share is kept: `Redis` ([[RedisSettings]]) or `Postgres`
-  * ([[DbSettings]]).
+  * ([[DatabaseSettings]]).
   */
 enum StoreBackend derives CanEqual {
   case Redis, Postgres
@@ -513,11 +515,11 @@ final case class PostgresStoreSettings(
   *   required when `store.backend` is `postgres`
   */
 @kebabCase
-final case class DbSettings(
+final case class DatabaseSettings(
     host: HostName,
     port: Port,
-    name: DbName,
-    user: DbUser,
+    name: DatabaseName,
+    user: DatabaseUser,
     password: Option[Config.Secret]
 )
 

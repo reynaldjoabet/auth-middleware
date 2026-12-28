@@ -66,7 +66,7 @@ object HttpApi {
 
     val routes =
       ErrorMiddleware[F]((request, error) => logUnexpected[F](request, error))(open <+> secured)
-    RequestId.httpApp(ServerTracing.httpApp(routes.orNotFound))
+    RequestId.withRequestId(ServerTracing.traceRequests(routes.orNotFound))
   }
 
   /**

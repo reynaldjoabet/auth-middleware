@@ -61,9 +61,9 @@ object HttpApi {
 
     val inFlight = new AtomicInteger(0)
     (open ++ secured).transform(handler =>
-      loadShedding(inFlight, httpSettings.maxInFlight, shed)(
-        timeout(Duration.fromScala(httpSettings.requestTimeout))(
-          requestId(tracing.fold(handler)(ServerTracing(_, ProbePaths)(handler)))
+      limitInFlight(inFlight, httpSettings.maxInFlight, shed)(
+        withTimeout(Duration.fromScala(httpSettings.requestTimeout))(
+          withRequestId(tracing.fold(handler)(ServerTracing.traceRequests(_, ProbePaths)(handler)))
         )
       )
     )
@@ -72,7 +72,7 @@ object HttpApi {
   private def notReady(reason: String): Response =
     Response.text(reason).status(Status.ServiceUnavailable)
 
-  type H = Handler[Any, Response, Request, Response]
+  type RequestHandler = Handler[Any, Response, Request, Response]
 
   // Each wrapper calls the handler it wraps, which runs in the request's scope;
   // `Handler.scoped` hands that requirement back to zio-http, which provides it.
@@ -81,7 +81,7 @@ object HttpApi {
     * Reuse a safe inbound `X-Request-ID` or mint one (the shared [[app.http.RequestIds]] rules),
     * set it on the request and echo it on the response.
     */
-  def requestId(handler: H): H =
+  def withRequestId(handler: RequestHandler): RequestHandler =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
       ZIO.suspendSucceed {
         val id = request.headers
@@ -102,7 +102,7 @@ object HttpApi {
   /**
     * Past `limit`, the client gets `503` and the handler is interrupted.
     */
-  def timeout(limit: Duration)(handler: H): H =
+  def withTimeout(limit: Duration)(handler: RequestHandler): RequestHandler =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
       handler(request).timeout(limit).map(_.getOrElse(Response.status(Status.ServiceUnavailable)))
     })
@@ -111,7 +111,9 @@ object HttpApi {
     * At most `max` requests in flight; the excess gets an immediate `503` + `Retry-After: 1`. Probe
     * paths are exempt (see `app.http.LoadShedding`).
     */
-  def loadShedding(inFlight: AtomicInteger, max: Int, shed: UIO[Unit] = ZIO.unit)(handler: H): H =
+  def limitInFlight(inFlight: AtomicInteger, max: Int, shed: UIO[Unit] = ZIO.unit)(
+      handler: RequestHandler
+  ): RequestHandler =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
       if (ProbePaths.contains(request.path.encode)) handler(request)
       else

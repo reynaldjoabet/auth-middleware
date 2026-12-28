@@ -99,7 +99,7 @@ class AuthorizationFastPathSpec extends FunSuite {
   test("a real access token takes the fast path") {
     val token = TestTokens.sign(TestTokens.claims())
     assertEquals(
-      CredentialExtraction.fastTokenCredentials(s"Bearer $token"),
+      CredentialExtraction.parseToken68Credentials(s"Bearer $token"),
       Some(("Bearer", token))
     )
   }

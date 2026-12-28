@@ -8,7 +8,7 @@ import scala.concurrent.duration.*
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 
-import app.config.{DbConfig, PostgresStoreSettings, Secret}
+import app.config.{DatabaseConfig, PostgresStoreSettings, Secret}
 import app.infra.postgres.PostgresStores.*
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
@@ -32,7 +32,7 @@ class PostgresStoresSpec extends CatsEffectSuite {
 
   override def munitIgnore: Boolean = port.isEmpty
 
-  private val config = DbConfig(
+  private val config = DatabaseConfig(
     host = env("HOST", "127.0.0.1"),
     port = port.getOrElse(5432).refineUnsafe[Interval.Closed[1, 65535]],
     name = env("DB", "auth"),
@@ -180,11 +180,11 @@ class PostgresStoresSpec extends CatsEffectSuite {
     val dpopNonceStore = fixture().stores.nonces(1.minute)
     val shortly        = fixture().stores.nonces(1.milli)
     for {
-      nonce   <- dpopNonceStore.mint
+      nonce   <- dpopNonceStore.createNonce
       first   <- dpopNonceStore.consume(nonce.value)
       second  <- dpopNonceStore.consume(nonce.value)
       unknown <- dpopNonceStore.consume(key())
-      stale   <- shortly.mint
+      stale   <- shortly.createNonce
       _       <- IO.sleep(50.millis)
       expired <- dpopNonceStore.consume(stale.value)
     } yield {
@@ -198,7 +198,7 @@ class PostgresStoresSpec extends CatsEffectSuite {
   test("of concurrent consumes of one nonce, exactly one succeeds") {
     val dpopNonceStore = fixture().stores.nonces(1.minute)
     for {
-      nonce   <- dpopNonceStore.mint
+      nonce   <- dpopNonceStore.createNonce
       results <- List.fill(32)(dpopNonceStore.consume(nonce.value)).parSequence
     } yield assertEquals(results.count(identity), 1)
   }
@@ -207,8 +207,9 @@ class PostgresStoresSpec extends CatsEffectSuite {
     val nodes = Stores.resource[IO](fixture().pool, settings)
     (nodes, nodes).tupled.use { (firstNode, secondNode) =>
       for {
-        minted <- List.fill(200)(()).parTraverse(_ => firstNode.nonces(1.minute).mint.map(_.value))
-        wins   <- (
+        minted <-
+          List.fill(200)(()).parTraverse(_ => firstNode.nonces(1.minute).createNonce.map(_.value))
+        wins <- (
                   minted.parTraverse(firstNode.nonces(1.minute).consume),
                   minted.reverse.parTraverse(secondNode.nonces(1.minute).consume)
                 ).parTupled

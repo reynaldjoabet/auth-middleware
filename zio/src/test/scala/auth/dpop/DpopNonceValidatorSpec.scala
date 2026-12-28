@@ -17,7 +17,7 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
 
   private final class InMemoryNonces(minted: Ref[Set[String]]) extends DpopNonceStore {
 
-    def mint: Task[DpopNonce] =
+    def createNonce: Task[DpopNonce] =
       ZIO.succeed(new com.nimbusds.openid.connect.sdk.Nonce().getValue).flatMap { value =>
         minted.update(_ + value).as(DpopNonce.assume(value))
       }
@@ -28,7 +28,7 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
   }
 
   private val unavailable: DpopNonceStore = new DpopNonceStore {
-    def mint: Task[DpopNonce]                     = ZIO.fail(new TimeoutException("stalled"))
+    def createNonce: Task[DpopNonce]              = ZIO.fail(new TimeoutException("stalled"))
     def consume(presented: String): Task[Boolean] = ZIO.fail(new TimeoutException("stalled"))
   }
 

@@ -3,7 +3,7 @@ package app.infra.postgres
 import scala.concurrent.duration.*
 
 import app.infra.SharedStores
-import auth.{DbSettings, DpopNonce, LogContext, PostgresStoreSettings, TokenDenylist}
+import auth.{DatabaseSettings, DpopNonce, LogContext, PostgresStoreSettings, TokenDenylist}
 import auth.dpop.{DpopJtiStore, DpopNonceStore}
 import com.augustnagro.magnum.{sql, SqlLiteral}
 import com.nimbusds.openid.connect.sdk.Nonce
@@ -38,12 +38,12 @@ object PostgresStores {
     * tables exist and never creates them: the deployment runs the migrations.
     */
   def scoped(
-      database: DbSettings,
+      databaseSettings: DatabaseSettings,
       postgresStoreSettings: PostgresStoreSettings
   ): ZIO[Scope, Throwable, SharedStores] =
     for {
       postgresPool <- PostgresPool.scoped(
-                        database,
+                        databaseSettings,
                         "auth-stores",
                         postgresStoreSettings.sessions,
                         postgresStoreSettings.commandTimeout,
@@ -58,23 +58,24 @@ object PostgresStores {
       _ <- requireTables(postgresPool)
       // A connection and a deadline of its own: under load the requests keep
       // every connection of the other pool busy.
-      sweepingPostgresPool <- PostgresPool.scoped(database, "auth-sweeper", size = 1, SweepTimeout)
-      _                    <- sweep(sweepingPostgresPool, postgresStoreSettings.sweepBatch)
+      sweepingPostgresPool <-
+        PostgresPool.scoped(databaseSettings, "auth-sweeper", size = 1, SweepTimeout)
+      _ <- sweep(sweepingPostgresPool, postgresStoreSettings.sweepBatch)
              .repeat(Schedule.spaced(ZDuration.fromScala(postgresStoreSettings.sweepInterval)))
              .forkScoped
     } yield stores(postgresPool)
 
-  private enum Expiring(val table: String, val key: String) {
+  private enum ExpiringTable(val table: String, val key: String) {
 
-    case RevokedTokens extends Expiring("auth.revoked_tokens", "jti")
-    case SpentJtis     extends Expiring("auth.dpop_spent_jtis", "jti")
-    case Nonces        extends Expiring("auth.dpop_nonces", "nonce")
+    case RevokedTokens extends ExpiringTable("auth.revoked_tokens", "jti")
+    case UsedJtis      extends ExpiringTable("auth.dpop_spent_jtis", "jti")
+    case Nonces        extends ExpiringTable("auth.dpop_nonces", "nonce")
 
   }
 
   private def requireTables(postgresPool: PostgresPool): Task[Unit] =
     ZIO
-      .filter(Expiring.values.toList.map(_.table))(table =>
+      .filter(ExpiringTable.values.toList.map(_.table))(table =>
         postgresPool.run(
           sql"SELECT to_regclass($table) IS NULL".query[Boolean].run().contains(true)
         )
@@ -94,7 +95,7 @@ object PostgresStores {
   ): SharedStores =
     SharedStores(
       denylist(postgresPool),
-      (key, retention) => spend(postgresPool, key, retention + retentionMargin),
+      (key, retention) => markJtiUsed(postgresPool, key, retention + retentionMargin),
       lifetime => nonces(postgresPool, lifetime)
     )
 
@@ -107,7 +108,7 @@ object PostgresStores {
 
   // One row comes back when this call spent the key, none when it was already
   // spent. An expired row is taken over rather than blocking the insert.
-  private def spend(
+  private def markJtiUsed(
       postgresPool: PostgresPool,
       key: String,
       retention: FiniteDuration
@@ -123,7 +124,7 @@ object PostgresStores {
     new DpopNonceStore {
 
       // Nimbus's Nonce is 256 bits of SecureRandom, base64url.
-      def mint: Task[DpopNonce] =
+      def createNonce: Task[DpopNonce] =
         ZIO.succeed(new Nonce().getValue).flatMap { value =>
           postgresPool
             .run(
@@ -154,13 +155,13 @@ object PostgresStores {
     * again: expired rows are already ignored by every read, so a missed sweep costs space only.
     */
   private[postgres] def sweep(postgresPool: PostgresPool, batch: Int): UIO[Unit] =
-    ZIO.foreachDiscard(Expiring.values)(expiring =>
+    ZIO.foreachDiscard(ExpiringTable.values)(expiringTable =>
       postgresPool
-        .run(deleteBatch(expiring, batch))
+        .run(deleteBatch(expiringTable, batch))
         .repeatWhile(_ >= batch)
         .catchAllCause(cause =>
           ZIO.logWarningCause("Expired rows not deleted, trying again next round", cause) @@
-            LogContext.details("table" -> expiring.table)
+            LogContext.details("table" -> expiringTable.table)
         )
     )
 
@@ -168,11 +169,11 @@ object PostgresStores {
   // of waiting for each other. In a CTE, so the plan picks the batch once: a
   // plan may run a subquery inside IN again and again, and each run would lock
   // and delete another batch.
-  private def deleteBatch(expiring: Expiring, batch: Int)(using
+  private def deleteBatch(expiringTable: ExpiringTable, batch: Int)(using
       com.augustnagro.magnum.DbCon
   ): Int = {
-    val table = SqlLiteral(expiring.table)
-    val key   = SqlLiteral(expiring.key)
+    val table = SqlLiteral(expiringTable.table)
+    val key   = SqlLiteral(expiringTable.key)
     sql"""WITH expired AS MATERIALIZED (
             SELECT $key FROM $table WHERE expires_at <= now()
             LIMIT $batch FOR UPDATE SKIP LOCKED

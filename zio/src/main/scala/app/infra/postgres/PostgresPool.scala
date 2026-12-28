@@ -4,7 +4,7 @@ import java.util.concurrent.TimeoutException
 
 import scala.concurrent.duration.FiniteDuration
 
-import auth.DbSettings
+import auth.DatabaseSettings
 import com.augustnagro.magnum.{DbCon, SqlLogger}
 import com.augustnagro.magnum.magzio.TransactorZIO
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
@@ -48,7 +48,7 @@ private[postgres] object PostgresPool {
     *   Postgres settings of every connection, besides `statement_timeout`
     */
   def scoped(
-      database: DbSettings,
+      databaseSettings: DatabaseSettings,
       name: String,
       size: Int,
       timeout: FiniteDuration,
@@ -57,7 +57,7 @@ private[postgres] object PostgresPool {
     for {
       source <-
         ZIO.fromAutoCloseable(
-          ZIO.attemptBlocking(open(database, name, size, timeout, sessionSettings))
+          ZIO.attemptBlocking(open(databaseSettings, name, size, timeout, sessionSettings))
         )
       // NoOp: Magnum's own logger prints the values of a statement at TRACE.
       transactor <- (ZLayer.succeed[javax.sql.DataSource](source) >>>
@@ -66,7 +66,7 @@ private[postgres] object PostgresPool {
     } yield new PostgresPool(transactor, permits, timeout)
 
   private def open(
-      database: DbSettings,
+      databaseSettings: DatabaseSettings,
       name: String,
       size: Int,
       timeout: FiniteDuration,
@@ -75,10 +75,10 @@ private[postgres] object PostgresPool {
     val settings = sessionSettings + ("statement_timeout" -> timeout.toMillis.toString)
     val config   = new HikariConfig()
     config.setPoolName(name)
-    config.setJdbcUrl(s"jdbc:postgresql://${database.host}:${database.port}/${database.name}")
-    config.setUsername(database.user)
+    config.setJdbcUrl(s"jdbc:postgresql://${databaseSettings.host}:${databaseSettings.port}/${databaseSettings.name}")
+    config.setUsername(databaseSettings.user)
     // Required by ServiceConfig when this backend is chosen.
-    database.password.foreach(password => config.setPassword(password.stringValue))
+    databaseSettings.password.foreach(password => config.setPassword(password.stringValue))
     config.setMaximumPoolSize(size)
     config.setMinimumIdle(size)
     // How long the boot waits for the first connection. A request has its own,

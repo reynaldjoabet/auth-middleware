@@ -13,9 +13,9 @@ import com.github.benmanes.caffeine.cache.{Caffeine, Expiry}
   * a live entry early would reopen the replay window for that proof. Memory is bounded instead by
   * `request rate × retention` (~100 bytes per entry).
   */
-final class SpentJtis {
+final class UsedJtis {
 
-  private val spent = Caffeine
+  private val usedJtis = Caffeine
     .newBuilder()
     .expireAfter(new Expiry[String, java.lang.Long] {
       // The value is the retention in nanoseconds, so each entry carries its own.
@@ -40,6 +40,6 @@ final class SpentJtis {
     * Atomic: `true` for the one call that spends `key`, `false` if it was already spent.
     */
   def markUsed(key: String, retention: FiniteDuration): Boolean =
-    spent.putIfAbsent(key, retention.toNanos) == null
+    usedJtis.putIfAbsent(key, retention.toNanos) == null
 
 }

@@ -23,7 +23,7 @@ class InvalidationStoreSpec extends CatsEffectSuite {
   test("before the first catch-up it answers nothing and is not ready") {
     InvalidationStore[IO](1.hour, 1.minute).flatMap { invalidationStore =>
       for {
-        ready  <- invalidationStore.ready
+        ready  <- invalidationStore.isReady
         answer <- invalidationStore.isRevoked("x").attempt
       } yield {
         assert(!ready)
@@ -36,7 +36,7 @@ class InvalidationStoreSpec extends CatsEffectSuite {
     for {
       invalidationStore <- InvalidationStore[IO](1.hour, maxStaleness = 100.millis)
       _                 <- invalidationStore.markFresh(Instant.now().minusSeconds(1))
-      ready             <- invalidationStore.ready
+      ready             <- invalidationStore.isReady
       answer            <- invalidationStore.isRevoked("x").attempt
     } yield {
       assert(!ready)
@@ -49,14 +49,14 @@ class InvalidationStoreSpec extends CatsEffectSuite {
       invalidationStore <- InvalidationStore[IO](1.hour, maxStaleness = 1.second)
       _                 <- invalidationStore.markFresh(Instant.now())
       _                 <- invalidationStore.markFresh(Instant.now().minusSeconds(60))
-      ready             <- invalidationStore.ready
+      ready             <- invalidationStore.isReady
     } yield assert(ready)
   }
 
   test("a revoked jti is revoked; others are not") {
     for {
       invalidationStore <- fresh()
-      _                 <- invalidationStore.apply(TokenInvalidation.Token("a", Instant.now().plusSeconds(60)))
+      _                 <- invalidationStore.record(TokenInvalidation.Token("a", Instant.now().plusSeconds(60)))
       revoked           <- invalidationStore.isRevoked("a")
       other             <- invalidationStore.isRevoked("b")
     } yield {
@@ -70,9 +70,9 @@ class InvalidationStoreSpec extends CatsEffectSuite {
       (Instant.parse("2026-10-01T09:00:00Z"), Instant.parse("2026-10-01T10:00:00Z"))
     for {
       invalidationStore <- fresh()
-      _                 <- invalidationStore.apply(TokenInvalidation.Subject("u", late, None))
-      _                 <- invalidationStore.apply(TokenInvalidation.Subject("u", early, None))
-      _                 <- invalidationStore.apply(TokenInvalidation.Subject("u", late, None))
+      _                 <- invalidationStore.record(TokenInvalidation.Subject("u", late, None))
+      _                 <- invalidationStore.record(TokenInvalidation.Subject("u", early, None))
+      _                 <- invalidationStore.record(TokenInvalidation.Subject("u", late, None))
       found             <- cutoff(invalidationStore, "u")
       none              <- cutoff(invalidationStore, "v")
     } yield {
@@ -84,7 +84,7 @@ class InvalidationStoreSpec extends CatsEffectSuite {
   test("entries go once their tokens have expired") {
     for {
       invalidationStore <- fresh(margin = Duration.Zero)
-      _                 <- invalidationStore.apply(TokenInvalidation.Token("t", Instant.now().plusMillis(50)))
+      _                 <- invalidationStore.record(TokenInvalidation.Token("t", Instant.now().plusMillis(50)))
       before            <- invalidationStore.isRevoked("t")
       _                 <- IO.sleep(150.millis)
       after             <- invalidationStore.isRevoked("t")

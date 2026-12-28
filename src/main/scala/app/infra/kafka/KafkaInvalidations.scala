@@ -139,7 +139,7 @@ object KafkaInvalidations {
         _ <- consumer.records
                .evalMap { committable =>
                  val record = committable.record
-                 apply(
+                 recordInvalidation(
                    invalidationStore,
                    record.value,
                    record.topic,
@@ -154,7 +154,7 @@ object KafkaInvalidations {
                    )
                }
                .concurrently(
-                 freshness(
+                 markFreshWhenCaughtUp(
                    consumer,
                    partitions,
                    applied,
@@ -167,7 +167,7 @@ object KafkaInvalidations {
       } yield ()
     }
 
-  private def apply[F[_]: Async](
+  private def recordInvalidation[F[_]: Async](
       invalidationStore: InvalidationStore[F],
       value: Option[String],
       topic: String,
@@ -179,7 +179,7 @@ object KafkaInvalidations {
       case None       => Async[F].unit
       case Some(json) =>
         InvalidationCodec.decode(json) match {
-          case Right(invalidation) => invalidationStore.apply(invalidation)
+          case Right(invalidation) => invalidationStore.record(invalidation)
           case Left(error)         =>
             Async[F].delay(
               log.error(
@@ -193,7 +193,7 @@ object KafkaInvalidations {
     * Every `freshness-check-interval`: if everything up to the end offsets seen last time has been
     * applied, the store is current as of that time.
     */
-  private def freshness[F[_]: Async](
+  private def markFreshWhenCaughtUp[F[_]: Async](
       consumer: KafkaConsumer[F, ?, ?],
       partitions: Set[TopicPartition],
       applied: Ref[F, Map[TopicPartition, Long]],

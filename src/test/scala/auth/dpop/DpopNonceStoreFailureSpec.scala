@@ -20,7 +20,7 @@ class DpopNonceStoreFailureSpec extends DpopBaseSuite {
     * Neither minting nor consuming works.
     */
   private val down: DpopNonceStore[IO] = new DpopNonceStore[IO] {
-    def mint: IO[DpopNonce]                     = IO.raiseError(storeDown)
+    def createNonce: IO[DpopNonce]              = IO.raiseError(storeDown)
     def consume(presented: String): IO[Boolean] = IO.raiseError(storeDown)
   }
 
@@ -28,7 +28,7 @@ class DpopNonceStoreFailureSpec extends DpopBaseSuite {
     * Accepts any presented nonce, but cannot mint a new one.
     */
   private val cannotMint: DpopNonceStore[IO] = new DpopNonceStore[IO] {
-    def mint: IO[DpopNonce]                     = IO.raiseError(storeDown)
+    def createNonce: IO[DpopNonce]              = IO.raiseError(storeDown)
     def consume(presented: String): IO[Boolean] = IO.pure(true)
   }
 

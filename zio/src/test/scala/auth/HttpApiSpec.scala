@@ -18,7 +18,7 @@ object HttpApiSpec extends ZIOSpecDefault {
 
   import TestTokens.*
 
-  private def call(handler: HttpApi.H, request: Request): Task[Response] =
+  private def call(handler: HttpApi.RequestHandler, request: Request): Task[Response] =
     ZIO.scoped(handler.runZIO(request).merge)
 
   private def get(path: String): Request = Request.get(URL(Path.decode(path)))
@@ -26,11 +26,11 @@ object HttpApiSpec extends ZIOSpecDefault {
   private def ids(response: Response): List[String] =
     response.headers.rawHeaders("X-Request-ID").toList
 
-  private val ok: HttpApi.H = Handler.succeed(Response.text("ok"))
+  private val ok: HttpApi.RequestHandler = Handler.succeed(Response.text("ok"))
 
   def spec = suite("HttpApi")(
     test("request id: a safe inbound id is echoed, an unsafe one is replaced") {
-      val handler = HttpApi.requestId(ok)
+      val handler = HttpApi.withRequestId(ok)
       for {
         safe     <- call(handler, get("/").addHeader("X-Request-ID", "abc-123"))
         injected <- call(handler, get("/").addHeader("X-Request-ID", "a\nb"))
@@ -46,11 +46,11 @@ object HttpApiSpec extends ZIOSpecDefault {
         entered <- Promise.make[Nothing, Unit]
         release <- Promise.make[Nothing, Unit]
         stalled  = Handler.fromZIO(entered.succeed(()) *> release.await.as(Response.text("ok")))
-        handler  = HttpApi.loadShedding(inFlight, max = 1)(stalled)
+        handler  = HttpApi.limitInFlight(inFlight, max = 1)(stalled)
         held    <- call(handler, get("/me")).fork
         _       <- entered.await // the only permit is now taken
         shed    <- call(handler, get("/me"))
-        probe   <- call(HttpApi.loadShedding(inFlight, max = 1)(ok), get("/health"))
+        probe   <- call(HttpApi.limitInFlight(inFlight, max = 1)(ok), get("/health"))
         _       <- release.succeed(())
         served  <- held.join
       } yield assertTrue(
@@ -68,7 +68,7 @@ object HttpApiSpec extends ZIOSpecDefault {
         stalled      = Handler.fromZIO(
                     (entered.succeed(()) *> ZIO.never).onInterrupt(interrupted.succeed(()))
                   )
-        waiting  <- call(HttpApi.timeout(10.seconds)(stalled), get("/me")).fork
+        waiting  <- call(HttpApi.withTimeout(10.seconds)(stalled), get("/me")).fork
         _        <- entered.await
         _        <- TestClock.adjust(9.seconds)
         early    <- waiting.poll

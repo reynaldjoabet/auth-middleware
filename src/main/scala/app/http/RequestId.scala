@@ -37,9 +37,9 @@ object RequestId {
     * Applies request-id handling to the whole app. Outermost in the stack, so the id exists before
     * any other middleware can want it.
     */
-  def httpApp[F[_]: Sync](app: HttpApp[F]): HttpApp[F] =
+  def withRequestId[F[_]: Sync](app: HttpApp[F]): HttpApp[F] =
     Kleisli { request =>
-      inboundId(request).fold(mint[F])(_.pure[F]).flatMap { id =>
+      inboundId(request).fold(create[F])(_.pure[F]).flatMap { id =>
         // Rewrite the header too, so a handler reading it directly and a
         // handler reading the attribute can never disagree.
         val identified = request
@@ -57,7 +57,7 @@ object RequestId {
 
   // The id rules (reuse a safe inbound id, else mint one) are shared with the
   // ZIO service: see [[RequestIds]].
-  private def mint[F[_]: Sync]: F[String] = Sync[F].delay(RequestIds.newId())
+  private def create[F[_]: Sync]: F[String] = Sync[F].delay(RequestIds.newId())
 
   private def inboundId[F[_]](request: Request[F]): Option[String] =
     request.headers.get(HeaderName).map(_.head.value).flatMap(RequestIds.accept)

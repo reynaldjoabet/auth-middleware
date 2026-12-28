@@ -96,7 +96,7 @@ object AccessTokenAuth {
           )(_.verifyBinding(req, token, jkt))
         case SenderConstraint.Certificate(x5tS256) =>
           clientCertificates match {
-            case None        => fail(Mtls.NoSource._1, Mtls.NoSource._2)
+            case None        => fail(Mtls.NoCertificateSource._1, Mtls.NoCertificateSource._2)
             case Some(certs) =>
               certs.extract(req).flatMap(Mtls.verify(_, x5tS256).fold(fail(_, _), _ => pass))
           }
@@ -172,7 +172,7 @@ object AccessTokenAuth {
 
   /**
     * The request's `Authorization` credentials as `(scheme, token68)` — see
-    * [[CredentialExtraction.tokenCredentialsOf]].
+    * [[CredentialExtraction.parseCredentials]].
     */
   private[auth] def tokenCredentials[F[_]](
       req: Request[F]
@@ -180,7 +180,7 @@ object AccessTokenAuth {
     req.headers
       .get(Authorization.name)
       .map(_.head.value)
-      .flatMap(CredentialExtraction.tokenCredentialsOf)
+      .flatMap(CredentialExtraction.parseCredentials)
 
   /**
     * Require every scope in `required` on top of authentication. Compose per route group, e.g.
@@ -239,14 +239,14 @@ object AccessTokenAuth {
     * At least one role or scope is required: an empty policy would reject every request, which is
     * never what a route meant.
     */
-  def requireAny[F[_]: Monad](
+  def requireAnyRole[F[_]: Monad](
       roles: Set[Role] = Set.empty,
       scopes: Set[ScopeToken] = Set.empty,
       realm: String = "api"
   )(
       routes: AuthedRoutes[AuthContext, F]
   ): AuthedRoutes[AuthContext, F] = {
-    require(roles.nonEmpty || scopes.nonEmpty, "requireAny needs at least one role or scope")
+    require(roles.nonEmpty || scopes.nonEmpty, "requireAnyRole needs at least one role or scope")
     Kleisli { req =>
       val context = req.context
       if (roles.exists(context.hasRole) || scopes.exists(context.hasScope)) routes(req)

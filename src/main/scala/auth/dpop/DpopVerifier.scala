@@ -106,10 +106,10 @@ object DpopVerifier {
       (
         Sync[F].delay(new DpopProofs(dpopConfig)),
         jtiStore.fold(DpopJtiStore.inMemory[F])(Sync[F].pure)
-      ).mapN(new Impl[F](_, _, dpopNonceValidator, events))
+      ).mapN(new LiveDpopVerifier[F](_, _, dpopNonceValidator, events))
     )
 
-  private final class Impl[F[_]: Sync](
+  private final class LiveDpopVerifier[F[_]: Sync](
       proofs: DpopProofs,
       store: DpopJtiStore[F],
       val dpopNonceValidator: Option[DpopNonceValidator[F]],
@@ -135,7 +135,7 @@ object DpopVerifier {
         case Left((error, detail)) => fail(error, detail)
         case Right(proof)          =>
           dpopNonceValidator match {
-            case None                     => verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, None)
+            case None                     => verifyAndMarkUsed(req, accessToken, cnfKeyThumbprint, proof, None)
             case Some(dpopNonceValidator) =>
               // A nonce store we cannot reach proves nothing: fail closed
               // with 503, as for every other auth dependency.
@@ -145,7 +145,7 @@ object DpopVerifier {
                   proofs.nonceOutcome(proof.nonce, nonceValidationResult) match {
                     case Left(detail) => challenge(dpopNonceValidator, detail)
                     case Right(nonce) =>
-                      verifyAndSpend(req, accessToken, cnfKeyThumbprint, proof, Some(nonce))
+                      verifyAndMarkUsed(req, accessToken, cnfKeyThumbprint, proof, Some(nonce))
                   }
               }
           }
@@ -154,7 +154,7 @@ object DpopVerifier {
     // `delay`, not `blocking`: the proof carries its own key, so this is CPU work
     // only. The jti is spent after it (RFC 9449 §11.1); a proof we cannot prove
     // unused is not accepted.
-    private def verifyAndSpend(
+    private def verifyAndMarkUsed(
         req: Request[F],
         accessToken: String,
         cnfKeyThumbprint: JwkThumbprint,

@@ -122,14 +122,14 @@ object KafkaInvalidations {
                   )
                   .runForeach { committable =>
                     val record = committable.record
-                    apply(invalidationStore, record) *> applied.update(
+                    recordInvalidation(invalidationStore, record) *> applied.update(
                       _.updated(
                         new TopicPartition(record.topic, record.partition),
                         record.offset + 1
                       )
                     )
                   }
-      confirming = confirm(
+      confirming = markFreshWhenCaughtUp(
                      invalidationStore,
                      applied,
                      consumer.endOffsets(partitions, limit),
@@ -138,14 +138,14 @@ object KafkaInvalidations {
       _ <- reading.raceFirst(confirming)
     } yield ()
 
-  private def apply(
+  private def recordInvalidation(
       invalidationStore: InvalidationStore,
       record: ConsumerRecord[?, Option[String]]
   ): UIO[Unit] =
     // None is a tombstone: compaction clearing a key. Nothing to apply.
     ZIO.foreachDiscard(record.value)(json =>
       InvalidationCodec.decode(json) match {
-        case Right(invalidation) => invalidationStore.apply(invalidation)
+        case Right(invalidation) => invalidationStore.record(invalidation)
         case Left(problem)       =>
           ZIO.logError("Skipping a record that is not a token invalidation") @@
             LogContext.details(
@@ -161,7 +161,7 @@ object KafkaInvalidations {
     * Every `freshness-check-interval`: if everything up to the end offsets seen last time has been
     * applied, the store is current as of that time.
     */
-  private def confirm(
+  private def markFreshWhenCaughtUp(
       invalidationStore: InvalidationStore,
       applied: Ref[Map[TopicPartition, Long]],
       endOffsets: Task[Map[TopicPartition, Long]],

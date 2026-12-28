@@ -67,7 +67,7 @@ final class AccessTokenAuth(
                    )(_.verifyBinding(request, token, jkt))
                  case SenderConstraint.Certificate(x5tS256) =>
                    certificates
-                     .toRight(Mtls.NoSource)
+                     .toRight(Mtls.NoCertificateSource)
                      .flatMap(source => Mtls.verify(source.extract(request), x5tS256))
                      .fold(refuse(_, _), ZIO.succeed(_))
                }
@@ -105,7 +105,7 @@ final class AccessTokenAuth(
 
   private def usesDpop(request: Request): Boolean =
     authorization(request).headOption
-      .flatMap(CredentialExtraction.tokenCredentialsOf)
+      .flatMap(CredentialExtraction.parseCredentials)
       .flatten
       .exists(_._1.equalsIgnoreCase("DPoP"))
 
@@ -113,7 +113,7 @@ final class AccessTokenAuth(
     request.headers.rawHeaders("Authorization").toList
 
   private def refuse(authError: AuthError, detail: String): IO[AuthError, Nothing] =
-    events.failed(authError, detail) *> ZIO.fail(authError)
+    events.authFailed(authError, detail) *> ZIO.fail(authError)
 
   /**
     * The shared challenge for `authError`, as a zio-http response.

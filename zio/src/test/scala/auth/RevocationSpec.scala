@@ -31,13 +31,14 @@ object RevocationSpec extends ZIOSpecDefault {
         _                 <- invalidationStore.markFresh(Instant.now())
         accepted          <- validator(invalidationStore).validate(token)
         subject            = accepted.toOption.map(_.subject.value).getOrElse("none")
-        _                 <- invalidationStore(TokenInvalidation.Subject("someone-else", Instant.now(), None))
-        other             <- validator(invalidationStore).validate(token)
-        _                 <- invalidationStore(
+        _                 <-
+          invalidationStore.record(TokenInvalidation.Subject("someone-else", Instant.now(), None))
+        other <- validator(invalidationStore).validate(token)
+        _     <- invalidationStore.record(
                TokenInvalidation.Subject(subject, Instant.now().minusSeconds(7200), None)
              )
         earlier <- validator(invalidationStore).validate(token)
-        _       <- invalidationStore(TokenInvalidation.Subject(subject, Instant.now(), None))
+        _       <- invalidationStore.record(TokenInvalidation.Subject(subject, Instant.now(), None))
         refused <- validator(invalidationStore).validate(token)
       } yield assertTrue(
         accepted.isRight,

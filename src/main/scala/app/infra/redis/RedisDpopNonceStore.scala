@@ -21,7 +21,7 @@ import sage.commands.{Commands, SetExpiry}
   * If freshness-window semantics are acceptable, prefer [[auth.dpop.DpopNonceValidator.stateless]]
   * (Duende's design) and skip the shared store entirely.
   *
-  * `mint` is `SET key "1" EX ttl`; `consume` is a single `DEL`, whose deleted count makes
+  * `createNonce` is `SET key "1" EX ttl`; `consume` is a single `DEL`, whose deleted count makes
   * check-and-consume atomic without scripting. Expiry is enforced by the key TTL.
   *
   * Both commands are bounded by `timeout`; a failure fails the DPoP request closed (`503`).
@@ -33,7 +33,7 @@ final class RedisDpopNonceStore[F[_]: Async](
     prefix: String = "dpop:nonce:"
 ) extends DpopNonceStore[F] {
 
-  def mint: F[DpopNonce] =
+  def createNonce: F[DpopNonce] =
     Async[F].delay(new Nonce().getValue).flatMap { value =>
       client
         .run(Commands.set(prefix + value, "1", SetExpiry.In(ttl)))

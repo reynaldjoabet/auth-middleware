@@ -53,7 +53,7 @@ class KafkaInvalidationsSpec extends CatsEffectSuite {
     InvalidationPublisher.resource[IO](bootstrap.getOrElse(""), topic)
 
   private def awaitReady(invalidationStore: InvalidationStore[IO]): IO[Unit] =
-    invalidationStore.ready
+    invalidationStore.isReady
       .flatMap(ready =>
         if (ready) IO.unit else IO.sleep(100.millis) *> awaitReady(invalidationStore)
       )
@@ -116,7 +116,7 @@ class KafkaInvalidationsSpec extends CatsEffectSuite {
     for {
       ready <- KafkaInvalidations
                  .resource[IO](settings(topic))
-                 .use(store => IO.sleep(3.seconds) *> store.ready)
+                 .use(store => IO.sleep(3.seconds) *> store.isReady)
       topics <- KafkaAdminClient
                   .resource[IO](AdminClientSettings(bootstrap.getOrElse("")))
                   .use(_.listTopics.names)
@@ -139,7 +139,7 @@ class KafkaInvalidationsSpec extends CatsEffectSuite {
           _     <- raw.use(_.produceOne_(topic, s"jti:$jti", "{not json").flatten)
           _     <- publish.publish(TokenInvalidation.Token(jti, later))
           _     <- eventually(invalidationStore.isRevoked(jti), "the record after the malformed one")
-          ready <- invalidationStore.ready
+          ready <- invalidationStore.isReady
         } yield assert(ready)
       }
     }

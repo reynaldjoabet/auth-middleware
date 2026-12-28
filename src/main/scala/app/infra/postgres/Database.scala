@@ -4,7 +4,7 @@ import cats.effect.{Resource, Sync}
 import cats.syntax.all.catsSyntaxApplicativeError
 import cats.syntax.flatMap.*
 
-import app.config.DbConfig
+import app.config.DatabaseConfig
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import org.flywaydb.core.Flyway
 import org.slf4j.LoggerFactory
@@ -23,20 +23,20 @@ object Database {
       )
 
   def pool[F[_]](
-      dbConfig: DbConfig
+      databaseConfig: DatabaseConfig
   )(using F: Sync[F]): Resource[F, HikariDataSource] =
     Resource.fromAutoCloseable(
       F.blocking {
         val poolConfig = new HikariConfig()
         poolConfig.setPoolName("auth-pool")
-        poolConfig.setJdbcUrl(dbConfig.jdbcUrl)
-        poolConfig.setUsername(dbConfig.user)
-        poolConfig.setPassword(dbConfig.password.value)
-        poolConfig.setMaximumPoolSize(dbConfig.maxPoolSize)
-        poolConfig.setMinimumIdle(dbConfig.maxPoolSize)
-        poolConfig.setConnectionTimeout(dbConfig.connectTimeout.toMillis)
-        poolConfig.setMaxLifetime(dbConfig.maxLifetime.toMillis)
-        poolConfig.setLeakDetectionThreshold(dbConfig.leakDetectionThreshold.toMillis)
+        poolConfig.setJdbcUrl(databaseConfig.jdbcUrl)
+        poolConfig.setUsername(databaseConfig.user)
+        poolConfig.setPassword(databaseConfig.password.value)
+        poolConfig.setMaximumPoolSize(databaseConfig.maxPoolSize)
+        poolConfig.setMinimumIdle(databaseConfig.maxPoolSize)
+        poolConfig.setConnectionTimeout(databaseConfig.connectTimeout.toMillis)
+        poolConfig.setMaxLifetime(databaseConfig.maxLifetime.toMillis)
+        poolConfig.setLeakDetectionThreshold(databaseConfig.leakDetectionThreshold.toMillis)
         poolConfig.setKeepaliveTime(120_000L)
         // An ALTER TABLE that waits for a long query makes every later query on
         // that table wait behind it. Give up instead: a migration that can't get

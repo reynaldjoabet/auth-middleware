@@ -26,7 +26,7 @@ final class PostgresFixture(
       )
       .unit
 
-  def spentJtis: Task[Int] =
+  def usedJtiCount: Task[Int] =
     pool.run(sql"SELECT count(*)::int FROM auth.dpop_spent_jtis".query[Int].run().sum)
 
 }
@@ -37,8 +37,8 @@ object PostgresFixture {
 
   def withPool(size: Int, timeout: FiniteDuration): ZIO[Scope, Throwable, PostgresFixture] =
     for {
-      dbSettings   <- TestServers.database()
-      postgresPool <- PostgresPool.scoped(dbSettings, "test", size, timeout)
+      databaseSettings <- TestServers.database()
+      postgresPool     <- PostgresPool.scoped(databaseSettings, "test", size, timeout)
     } yield new PostgresFixture(
       postgresPool,
       PostgresStores.stores(postgresPool),

@@ -50,12 +50,12 @@ object Main extends IOApp.Simple {
       // No jti/nonce override: single node uses the in-memory jti checker and
       // config-driven stateless nonces. The shared store backs only revocation.
       server <- Server.resource[IO](
-                  Invalidations.adjust(appConfig),
+                  Invalidations.withoutRevocationCache(appConfig),
                   tokenDenylist,
                   events,
                   telemetry,
                   onShed = Some(shed.inc()),
-                  ready = invalidations.map(_.ready)
+                  ready = invalidations.map(_.isReady)
                 )
     } yield server
 

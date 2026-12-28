@@ -158,7 +158,7 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   }
 
   test("rejects HMAC-signed tokens (algorithm confusion)") {
-    validator().validate(signHmac(claims())).map { result =>
+    validator().validate(signHS256(claims())).map { result =>
       assertEquals(result, Left(AuthError.InvalidToken.Rejected))
     }
   }

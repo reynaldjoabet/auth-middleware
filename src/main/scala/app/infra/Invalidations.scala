@@ -22,7 +22,7 @@ object Invalidations {
     * With the feed on, revocation checks are map reads: a per-node revocation cache in front of
     * them would only delay revocations, so it is switched off.
     */
-  def adjust(appConfig: AppConfig): AppConfig =
+  def withoutRevocationCache(appConfig: AppConfig): AppConfig =
     if (!appConfig.revocation.kafka.enabled) appConfig
     else
       appConfig.copy(auth =

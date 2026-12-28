@@ -55,7 +55,7 @@ object Conformance {
       proofs: () => List[String] = () => Nil,
       certificate: Option[String] = None,
       peer: String = TrustedPeer,
-      spentProofs: SpentProofs = SpentProofs.InMemory,
+      spentProofs: UsedProofs = UsedProofs.InMemory,
       sent: Int = 1,
       keepsNonce: Boolean = false
   )
@@ -111,7 +111,7 @@ object Conformance {
   /**
     * The single-use store for proofs.
     */
-  enum SpentProofs derives CanEqual {
+  enum UsedProofs derives CanEqual {
     case InMemory, Down
   }
 
@@ -276,7 +276,7 @@ object Conformance {
       ),
       dpop("DPoP: store of used proofs unavailable", Left(AuthError.ValidationUnavailable))(
         List(proof())
-      ).copy(spentProofs = SpentProofs.Down),
+      ).copy(spentProofs = UsedProofs.Down),
       dpop("DPoP: token without a binding", Left(AuthError.InvalidToken.NotDpopBound))(
         List(proof())
       ).copy(authorization = List(s"DPoP ${TestTokens.sign(TestTokens.claims())}")),

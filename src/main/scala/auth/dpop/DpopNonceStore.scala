@@ -9,9 +9,9 @@ import com.github.benmanes.caffeine.cache.Caffeine
 import com.nimbusds.openid.connect.sdk.Nonce
 
 /**
-  * Persistence for strictly single-use DPoP nonces: [[mint]] records a fresh value, [[consume]]
-  * atomically checks-and-removes a presented one, so each nonce verifies at most once anywhere the
-  * store is shared.
+  * Persistence for strictly single-use DPoP nonces: [[createNonce]] records a fresh value,
+  * [[consume]] atomically checks-and-removes a presented one, so each nonce verifies at most once
+  * anywhere the store is shared.
   *
   * This is the *storage* abstraction; the verifier consumes a [[DpopNonceValidator]] — wrap a store
   * with [[DpopNonceValidator.fromStore]]. Use a store-backed validator when the threat model
@@ -25,7 +25,7 @@ trait DpopNonceStore[F[_]] {
   /**
     * Create and record a fresh nonce.
     */
-  def mint: F[DpopNonce]
+  def createNonce: F[DpopNonce]
 
   /**
     * Atomically check-and-consume a presented nonce: true iff this store (or a peer sharing it)
@@ -65,7 +65,7 @@ object DpopNonceStore {
           .build[String, java.lang.Boolean]()
 
       new DpopNonceStore[F] {
-        def mint: F[DpopNonce] =
+        def createNonce: F[DpopNonce] =
           Sync[F].delay {
             // Nimbus Nonce() = 32 bytes of SecureRandom, base64url (43 chars)
             // — same value shape the verifier consumes; refinement holds.

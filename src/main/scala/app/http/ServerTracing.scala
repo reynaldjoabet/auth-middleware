@@ -33,7 +33,7 @@ object ServerTracing {
 
   val DefaultExcludedPaths: Set[String] = Set("/health", "/ready")
 
-  def httpApp[F[_]: MonadCancelThrow: Tracer](
+  def traceRequests[F[_]: MonadCancelThrow: Tracer](
       app: HttpApp[F],
       excludedPaths: Set[String] = DefaultExcludedPaths
   ): HttpApp[F] =

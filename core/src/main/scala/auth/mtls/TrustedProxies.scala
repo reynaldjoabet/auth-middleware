@@ -46,29 +46,29 @@ object TrustedProxies {
     */
   def parse(value: String): Either[String, TrustedProxies] = {
     val entries = value.split("[,\\s]+").toList.filter(_.nonEmpty)
-    val parsed  = entries.map(entry => entry -> block(entry))
+    val parsed  = entries.map(entry => entry -> parseBlock(entry))
     parsed.collectFirst { case (entry, None) => entry } match {
       case Some(bad) => Left(s"'$bad' is not a CIDR block or IP address")
       case None      => Right(new TrustedProxies(parsed.flatMap(_._2)))
     }
   }
 
-  private def block(entry: String): Option[Block] =
+  private def parseBlock(entry: String): Option[Block] =
     entry.split("/", -1) match {
-      case Array(address)         => literal(address).map(ip => new Block(ip, bits(ip)))
+      case Array(address)         => parseAddress(address).map(ip => new Block(ip, addressBits(ip)))
       case Array(address, prefix) =>
         for {
-          ip     <- literal(address)
+          ip     <- parseAddress(address)
           length <- prefix.toIntOption
           // Written as IPv6 but IPv4 inside: the prefix counts the 96 mapped bits.
           mapped = address.contains(':') && ip.isInstanceOf[Inet4Address]
           own    = if (mapped) length - 96 else length
-          if own >= 0 && own <= bits(ip)
+          if own >= 0 && own <= addressBits(ip)
         } yield new Block(ip, own)
       case _ => None
     }
 
-  private def bits(ip: InetAddress): Int = ip.getAddress.length * 8
+  private def addressBits(ip: InetAddress): Int = ip.getAddress.length * 8
 
   private val Octet = "(?:0|[1-9][0-9]{0,2})"
   private val V4    = s"$Octet(?:\\.$Octet){3}".r
@@ -76,7 +76,7 @@ object TrustedProxies {
 
   // Only literals reach `getByName`, which would look a host name up in DNS. A
   // name containing ':' is never looked up; it is refused if it isn't IPv6.
-  private def literal(address: String): Option[InetAddress] =
+  private def parseAddress(address: String): Option[InetAddress] =
     if (V4.matches(address) && address.split('.').forall(_.toInt <= 255) || V6.matches(address))
       try Some(InetAddress.getByName(address))
       catch { case _: UnknownHostException => None }

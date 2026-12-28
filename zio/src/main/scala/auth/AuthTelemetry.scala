@@ -40,47 +40,47 @@ trait AuthTelemetry {
   /**
     * Counts a decision; `outcome` is `success` or the code of an error.
     */
-  def decided(outcome: String): UIO[Unit]
+  def recordDecision(outcome: String): UIO[Unit]
 
   /**
     * Counts a challenge such as `use_dpop_nonce`: routine, so apart from the failures.
     */
-  def challenged(outcome: String): UIO[Unit]
+  def recordChallenge(outcome: String): UIO[Unit]
 
-  def validation(
+  def measureValidation(
       check: UIO[Either[AuthError, AuthContext]]
   ): UIO[Either[AuthError, AuthContext]]
 
-  def denylist(tokenDenylist: TokenDenylist): TokenDenylist
+  def instrumentDenylist(tokenDenylist: TokenDenylist): TokenDenylist
 
-  def introspection(check: UIO[IntrospectionResult]): UIO[IntrospectionResult]
+  def measureIntrospection(check: UIO[IntrospectionResult]): UIO[IntrospectionResult]
 
   /**
     * Times real key fetches; never a cache hit.
     */
-  def jwksRetriever(retriever: ResourceRetriever): ResourceRetriever
+  def instrumentJwksRetriever(retriever: ResourceRetriever): ResourceRetriever
 
   /**
     * Counts an event of Nimbus's key source, called on its own threads.
     */
-  def jwksEvent(name: String): Unit
+  def countJwksEvent(name: String): Unit
 
   /**
     * Where the verified-token cache counts hits, misses and evictions.
     */
-  def tokenCacheStats: Option[StatsCounter]
+  def verifiedTokenCacheStats: Option[StatsCounter]
 
   final def jwksCacheListener
       : EventListener[CachingJWKSetSource[SecurityContext], SecurityContext] =
-    event => jwksEvent(AuthTelemetry.cacheEventName(event))
+    event => countJwksEvent(AuthTelemetry.cacheEventName(event))
 
   final def jwksRetryListener
       : EventListener[RetryingJWKSetSource[SecurityContext], SecurityContext] =
-    _ => jwksEvent("retrial")
+    _ => countJwksEvent("retrial")
 
   final def jwksOutageListener
       : EventListener[OutageTolerantJWKSetSource[SecurityContext], SecurityContext] =
-    _ => jwksEvent("outage")
+    _ => countJwksEvent("outage")
 
 }
 
@@ -90,16 +90,16 @@ object AuthTelemetry {
     * Records nothing.
     */
   val noop: AuthTelemetry = new AuthTelemetry {
-    def decided(outcome: String): UIO[Unit]    = ZIO.unit
-    def challenged(outcome: String): UIO[Unit] = ZIO.unit
-    def validation(
+    def recordDecision(outcome: String): UIO[Unit]  = ZIO.unit
+    def recordChallenge(outcome: String): UIO[Unit] = ZIO.unit
+    def measureValidation(
         check: UIO[Either[AuthError, AuthContext]]
-    ): UIO[Either[AuthError, AuthContext]]                                       = check
-    def denylist(tokenDenylist: TokenDenylist): TokenDenylist                    = tokenDenylist
-    def introspection(check: UIO[IntrospectionResult]): UIO[IntrospectionResult] = check
-    def jwksRetriever(retriever: ResourceRetriever): ResourceRetriever           = retriever
-    def jwksEvent(name: String): Unit                                            = ()
-    def tokenCacheStats: Option[StatsCounter]                                    = None
+    ): UIO[Either[AuthError, AuthContext]]                                              = check
+    def instrumentDenylist(tokenDenylist: TokenDenylist): TokenDenylist                 = tokenDenylist
+    def measureIntrospection(check: UIO[IntrospectionResult]): UIO[IntrospectionResult] = check
+    def instrumentJwksRetriever(retriever: ResourceRetriever): ResourceRetriever        = retriever
+    def countJwksEvent(name: String): Unit                                              = ()
+    def verifiedTokenCacheStats: Option[StatsCounter]                                   = None
   }
 
   // In seconds. The lower half resolves a local signature check; the upper half
@@ -156,7 +156,7 @@ object AuthTelemetry {
            )(measured =>
              ZIO.succeed(stats.snapshot()).flatMap(seen => measured.record(seen.evictionCount))
            )
-    } yield new Live(
+    } yield new OtelAuthTelemetry(
       tracing,
       decisions,
       challenges,
@@ -186,14 +186,14 @@ object AuthTelemetry {
       .setDescription("JWKS key source lifecycle events, by stable event name")
       .build()
 
-    def fetched(outcome: String, nanos: Long): Unit =
+    def recordFetch(outcome: String, nanos: Long): Unit =
       fetches.record(nanos / 1e9, Attributes.of(FetchOutcome, outcome))
 
-    def happened(event: String): Unit = events.add(1L, Attributes.of(JwksEvent, event))
+    def countEvent(event: String): Unit = events.add(1L, Attributes.of(JwksEvent, event))
 
   }
 
-  private final class Live(
+  private final class OtelAuthTelemetry(
       tracing: Tracing,
       decisions: Counter[Long],
       challenges: Counter[Long],
@@ -204,11 +204,12 @@ object AuthTelemetry {
       stats: StatsCounter
   ) extends AuthTelemetry {
 
-    def decided(outcome: String): UIO[Unit] = decisions.inc(Attributes.of(Outcome, outcome))
+    def recordDecision(outcome: String): UIO[Unit] = decisions.inc(Attributes.of(Outcome, outcome))
 
-    def challenged(outcome: String): UIO[Unit] = challenges.inc(Attributes.of(Outcome, outcome))
+    def recordChallenge(outcome: String): UIO[Unit] =
+      challenges.inc(Attributes.of(Outcome, outcome))
 
-    def validation(
+    def measureValidation(
         check: UIO[Either[AuthError, AuthContext]]
     ): UIO[Either[AuthError, AuthContext]] =
       tracing.span(
@@ -218,7 +219,7 @@ object AuthTelemetry {
         }
       )(measured(check, validationDuration, Outcome)(_.fold(outcomeCode, _ => "success")))
 
-    def denylist(tokenDenylist: TokenDenylist): TokenDenylist = new TokenDenylist {
+    def instrumentDenylist(tokenDenylist: TokenDenylist): TokenDenylist = new TokenDenylist {
 
       override def subjects: Option[SubjectRevocations] = tokenDenylist.subjects
 
@@ -234,7 +235,7 @@ object AuthTelemetry {
 
     }
 
-    def introspection(check: UIO[IntrospectionResult]): UIO[IntrospectionResult] =
+    def measureIntrospection(check: UIO[IntrospectionResult]): UIO[IntrospectionResult] =
       tracing.span(
         "auth.introspection.check",
         statusMapper = StatusMapper.Success[IntrospectionResult] {
@@ -246,23 +247,23 @@ object AuthTelemetry {
         case IntrospectionResult.Unavailable => "unavailable"
       })
 
-    def jwksRetriever(retriever: ResourceRetriever): ResourceRetriever =
+    def instrumentJwksRetriever(retriever: ResourceRetriever): ResourceRetriever =
       (url: URL) => {
         val startedAt = java.lang.System.nanoTime()
         try {
           val resource = retriever.retrieveResource(url)
-          jwks.fetched("success", java.lang.System.nanoTime() - startedAt)
+          jwks.recordFetch("success", java.lang.System.nanoTime() - startedAt)
           resource
         } catch {
           case error: Throwable =>
-            jwks.fetched("failure", java.lang.System.nanoTime() - startedAt)
+            jwks.recordFetch("failure", java.lang.System.nanoTime() - startedAt)
             throw error
         }
       }
 
-    def jwksEvent(name: String): Unit = jwks.happened(name)
+    def countJwksEvent(name: String): Unit = jwks.countEvent(name)
 
-    val tokenCacheStats: Option[StatsCounter] = Some(stats)
+    val verifiedTokenCacheStats: Option[StatsCounter] = Some(stats)
 
     // Records how long `effect` took, and what came of it on the current span too.
     private def measured[A](

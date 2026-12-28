@@ -29,8 +29,8 @@ object ConformanceSpec extends ZIOSpecDefault {
     val unavailable: DpopJtiStore = (_, _) => ZIO.fail(new TimeoutException("stalled"))
     for {
       dpopJtiStore <- testCase.spentProofs match {
-                        case Conformance.SpentProofs.InMemory => DpopJtiStore.inMemory
-                        case Conformance.SpentProofs.Down     => ZIO.succeed(unavailable)
+                        case Conformance.UsedProofs.InMemory => DpopJtiStore.inMemory
+                        case Conformance.UsedProofs.Down     => ZIO.succeed(unavailable)
                       }
       dpop <- DpopVerifier.make(DpopConfig(), dpopJtiStore, dpopNonceValidator, events)
     } yield new AccessTokenAuth(

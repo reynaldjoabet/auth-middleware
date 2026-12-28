@@ -28,7 +28,7 @@ final class RedisDpopNonceStore(
 ) extends DpopNonceStore {
 
   // Nimbus's Nonce is 256 bits of SecureRandom, base64url.
-  def mint: Task[DpopNonce] =
+  def createNonce: Task[DpopNonce] =
     ZIO
       .succeed(new Nonce().getValue)
       .flatMap(value =>

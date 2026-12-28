@@ -77,13 +77,13 @@ final class IntrospectionExchange(
   /**
     * May fetch the server's signing keys, so run it where blocking is allowed.
     */
-  def answer(status: Int, body: String): IntrospectionResult =
+  def readResponse(status: Int, body: String): IntrospectionResult =
     if (status < 200 || status > 299) IntrospectionResult.Unavailable
     else {
       val active = signedAnswers match {
         // Plain JSON from a server that ignored `Accept` isn't trusted.
         case Some(expected) => expected.verify(body, client.clientId)
-        case None           => plain(body)
+        case None           => readPlainResponse(body)
       }
       active match {
         case Some(true)  => IntrospectionResult.Active
@@ -93,7 +93,7 @@ final class IntrospectionExchange(
     }
 
   // An answer without a boolean `active` doesn't say the token is active.
-  private def plain(body: String): Option[Boolean] =
+  private def readPlainResponse(body: String): Option[Boolean] =
     try
       Some(JSONObjectUtils.parse(body).get("active") match {
         case active: java.lang.Boolean => active.booleanValue

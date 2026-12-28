@@ -23,12 +23,12 @@ trait DpopJtiStore {
 object DpopJtiStore {
 
   /**
-    * One node's own set ([[SpentJtis]]); a replay sent to another node isn't seen.
+    * One node's own set ([[UsedJtis]]); a replay sent to another node isn't seen.
     */
   val inMemory: UIO[DpopJtiStore] =
     ZIO.succeed {
-      val spentJtis = new SpentJtis
-      (key, retention) => ZIO.succeed(spentJtis.markUsed(key, retention))
+      val usedJtis = new UsedJtis
+      (key, retention) => ZIO.succeed(usedJtis.markUsed(key, retention))
     }
 
 }

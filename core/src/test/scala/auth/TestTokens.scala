@@ -70,7 +70,7 @@ object TestTokens {
     jwt.serialize()
   }
 
-  def signHmac(claimsSet: JWTClaimsSet): String = {
+  def signHS256(claimsSet: JWTClaimsSet): String = {
     val jwt = new SignedJWT(
       new JWSHeader.Builder(JWSAlgorithm.HS256)
         .`type`(new JOSEObjectType("at+jwt"))

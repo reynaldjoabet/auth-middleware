@@ -15,7 +15,7 @@ object ServiceConfigSpec extends ZIOSpecDefault {
     * The `application.conf` the service ships, with `settings` (HOCON) in place of the environment.
     */
   def shipped(settings: String = ""): IO[Config.Error, ServiceConfig] =
-    ServiceConfig.from(
+    ServiceConfig.loadFrom(
       TypesafeConfigProvider.fromTypesafeConfig(
         ConfigFactory
           .parseString(settings)
@@ -199,7 +199,9 @@ object ServiceConfigSpec extends ZIOSpecDefault {
            |AUTH_INTROSPECTION_PRIVATE_KEY = \"\"\"${key.toJSONString}\"\"\"""".stripMargin
       ).map(serviceConfig =>
         assertTrue(
-          serviceConfig.auth.introspection.server(serviceConfig.auth.issuer).exists(_.isDefined),
+          serviceConfig.auth.introspection
+            .endpointAndClient(serviceConfig.auth.issuer)
+            .exists(_.isDefined),
           !serviceConfig.toString.contains(key.getD.toString)
         )
       )

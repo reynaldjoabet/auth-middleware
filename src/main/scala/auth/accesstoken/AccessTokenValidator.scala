@@ -154,7 +154,7 @@ object AccessTokenValidator {
       telemetry: AuthTelemetry[F]
   ): AccessTokenValidator[F] =
     telemetry.instrumentValidator(
-      new Impl[F](
+      new LiveAccessTokenValidator[F](
         accessTokenConfig,
         keySource,
         events,
@@ -164,7 +164,7 @@ object AccessTokenValidator {
       )
     )
 
-  private final class Impl[F[_]: Sync](
+  private final class LiveAccessTokenValidator[F[_]: Sync](
       config: AccessTokenConfig,
       keySource: JWKSource[SecurityContext],
       events: AuthEvents[F],

@@ -151,14 +151,14 @@ object MultiNodeMain extends IOApp.Simple {
               )
 
       server <- Server.resource[IO](
-                  Invalidations.adjust(appConfig),
+                  Invalidations.withoutRevocationCache(appConfig),
                   tokenDenylist,
                   events,
                   telemetry,
                   jtiStore = jtiStore,
                   nonceOverride = nonceOverride,
                   onShed = Some(shed.inc()),
-                  ready = invalidations.map(_.ready)
+                  ready = invalidations.map(_.isReady)
                 )
     } yield server
 

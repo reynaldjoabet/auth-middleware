@@ -39,7 +39,7 @@ object Mtls {
   /**
     * The refusal for a certificate-bound token when nothing can supply client certificates.
     */
-  val NoSource: (AuthError, String) = (
+  val NoCertificateSource: (AuthError, String) = (
     AuthError.InvalidToken.CertificateBindingFailed,
     "certificate-bound token but no client certificate source is configured"
   )

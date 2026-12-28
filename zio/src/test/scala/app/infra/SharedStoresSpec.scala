@@ -73,11 +73,11 @@ object SharedStoresSpec extends ZIOSpecDefault {
         for {
           sharedStores  <- backend.map(_.stores)
           dpopNonceStore = sharedStores.nonces(1.minute)
-          nonce         <- dpopNonceStore.mint
+          nonce         <- dpopNonceStore.createNonce
           first         <- dpopNonceStore.consume(nonce.value)
           second        <- dpopNonceStore.consume(nonce.value)
           unknown       <- dpopNonceStore.consume(key())
-          stale         <- sharedStores.nonces(1.milli).mint
+          stale         <- sharedStores.nonces(1.milli).createNonce
           _             <- soon
           expired       <- dpopNonceStore.consume(stale.value)
         } yield assertTrue(first, !second, !unknown, !expired)
@@ -86,7 +86,7 @@ object SharedStoresSpec extends ZIOSpecDefault {
         for {
           sharedStores  <- backend.map(_.stores)
           dpopNonceStore = sharedStores.nonces(1.minute)
-          nonce         <- dpopNonceStore.mint
+          nonce         <- dpopNonceStore.createNonce
           wins          <- ZIO.foreachPar(1 to 32)(_ => dpopNonceStore.consume(nonce.value))
         } yield assertTrue(wins.count(identity) == 1)
       }

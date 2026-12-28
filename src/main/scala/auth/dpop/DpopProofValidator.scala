@@ -69,7 +69,7 @@ object DpopProofValidator {
       dpopConfig: DpopConfig,
       events: AuthEvents[F]
   ): DpopProofValidator[F] =
-    new Impl[F](
+    new LiveDpopProofValidator[F](
       dpopConfig,
       new ProofHeaderJwkSelector(dpopConfig.allowedAlgorithms),
       events
@@ -84,7 +84,7 @@ object DpopProofValidator {
       keySource: JWKSource[SecurityContext],
       events: AuthEvents[F]
   ): DpopProofValidator[F] =
-    new Impl[F](
+    new LiveDpopProofValidator[F](
       dpopConfig,
       new JWSVerificationKeySelector[SecurityContext](
         dpopConfig.allowedAlgorithms.asJava,
@@ -122,7 +122,7 @@ object DpopProofValidator {
 
   }
 
-  private final class Impl[F[_]: Sync](
+  private final class LiveDpopProofValidator[F[_]: Sync](
       config: DpopConfig,
       keySelector: JWSKeySelector[SecurityContext],
       events: AuthEvents[F]

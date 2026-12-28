@@ -7,7 +7,7 @@ import scala.util.Using
 
 import cats.effect.{IO, Resource}
 
-import app.config.{DbConfig, Secret}
+import app.config.{DatabaseConfig, Secret}
 import com.zaxxer.hikari.HikariDataSource
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
@@ -26,7 +26,7 @@ class DatabaseSpec extends CatsEffectSuite {
 
   override def munitIgnore: Boolean = port.isEmpty
 
-  private val config = DbConfig(
+  private val config = DatabaseConfig(
     host = env("HOST", "127.0.0.1"),
     port = port.getOrElse(5432).refineUnsafe[Interval.Closed[1, 65535]],
     name = env("DB", "auth"),

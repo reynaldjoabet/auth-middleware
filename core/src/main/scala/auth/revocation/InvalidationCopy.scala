@@ -53,7 +53,7 @@ final class InvalidationCopy(
     * Applies one invalidation. Idempotent, and order-insensitive for a subject (the latest cut-off
     * wins), so replaying the feed from any point is safe.
     */
-  def apply(invalidation: TokenInvalidation): Unit =
+  def record(invalidation: TokenInvalidation): Unit =
     invalidation match {
       case TokenInvalidation.Token(jti, expiresAt) =>
         tokens.asMap().merge(jti, expiresAt, latest(_, _)): Unit
@@ -72,18 +72,18 @@ final class InvalidationCopy(
   /**
     * Caught up once, and confirmed current within `maxStaleness`: what `/ready` reports.
     */
-  def ready(now: Instant): Boolean = vouched(now)(()).isRight
+  def isReady(now: Instant): Boolean = whenCurrent(now)(()).isRight
 
   def isRevoked(tokenId: String, now: Instant): Either[NotCurrent, Boolean] =
-    vouched(now)(Option(tokens.getIfPresent(tokenId)).isDefined)
+    whenCurrent(now)(Option(tokens.getIfPresent(tokenId)).isDefined)
 
   /**
     * The latest cut-off for `subject`, if any; see [[SubjectCutoff]].
     */
   def revokedBefore(subject: String, now: Instant): Either[NotCurrent, Option[Instant]] =
-    vouched(now)(Option(subjectCutoffs.getIfPresent(subject)))
+    whenCurrent(now)(Option(subjectCutoffs.getIfPresent(subject)))
 
-  private def vouched[A](now: Instant)(answer: => A): Either[NotCurrent, A] =
+  private def whenCurrent[A](now: Instant)(answer: => A): Either[NotCurrent, A] =
     freshAsOf.get() match {
       case None       => Left(NotCurrent("the invalidation feed has not caught up since start"))
       case Some(asOf) =>

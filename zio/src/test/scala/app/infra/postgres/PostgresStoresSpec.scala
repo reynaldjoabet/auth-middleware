@@ -41,17 +41,17 @@ object PostgresStoresSpec extends ZIOSpecDefault {
         _       <- ZIO.foreachDiscard(1 to 5)(i => fixture.unpadded.jtis.markUsed(s"old-$i", 1.milli))
         _       <- fixture.unpadded.jtis.markUsed("live", 1.minute)
         _       <- soon
-        before  <- fixture.spentJtis
+        before  <- fixture.usedJtiCount
         _       <- PostgresStores.sweep(fixture.pool, batch = 2)
-        after   <- fixture.spentJtis
+        after   <- fixture.usedJtiCount
       } yield assertTrue(before == 6, after == 1)
     },
     test("the stores sweep by themselves while they are open") {
       for {
-        database     <- TestServers.database()
-        _            <- PostgresStores.scoped(database, settings)
-        postgresPool <- PostgresPool.scoped(database, "test", 1, 5.seconds)
-        _            <- postgresPool.run(
+        databaseSettings <- TestServers.database()
+        _                <- PostgresStores.scoped(databaseSettings, settings)
+        postgresPool     <- PostgresPool.scoped(databaseSettings, "test", 1, 5.seconds)
+        _                <- postgresPool.run(
                sql"""INSERT INTO auth.dpop_nonces (nonce, expires_at)
                      VALUES ('old', now() - interval '1 second')""".update.run()
              )
@@ -66,8 +66,8 @@ object PostgresStoresSpec extends ZIOSpecDefault {
     },
     test("refuses to start on a database without the tables, and names them") {
       for {
-        database <- TestServers.database(migrated = false)
-        failed   <- ZIO.scoped(PostgresStores.scoped(database, settings)).flip
+        databaseSettings <- TestServers.database(migrated = false)
+        failed           <- ZIO.scoped(PostgresStores.scoped(databaseSettings, settings)).flip
       } yield assertTrue(failed.getMessage.contains("auth.dpop_spent_jtis"))
     },
     test("with every connection busy, a call fails at its deadline instead of waiting") {

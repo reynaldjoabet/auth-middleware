@@ -50,7 +50,7 @@ object DpopNonceValidator {
     */
   def fromStore(dpopNonceStore: DpopNonceStore): DpopNonceValidator =
     new DpopNonceValidator {
-      def createNonce: Task[DpopNonce]                                          = dpopNonceStore.mint
+      def createNonce: Task[DpopNonce]                                          = dpopNonceStore.createNonce
       def validateNonce(presented: Option[String]): Task[NonceValidationResult] =
         presented match {
           case None        => ZIO.succeed(NonceValidationResult.Missing)
@@ -62,7 +62,8 @@ object DpopNonceValidator {
               )
         }
       // The presented nonce is used up, so the client always needs another.
-      def nextNonce(presented: Option[String]): Task[Option[DpopNonce]] = dpopNonceStore.mint.asSome
+      def nextNonce(presented: Option[String]): Task[Option[DpopNonce]] =
+        dpopNonceStore.createNonce.asSome
     }
 
 }

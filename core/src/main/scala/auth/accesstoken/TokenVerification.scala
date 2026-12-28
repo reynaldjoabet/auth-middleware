@@ -258,9 +258,9 @@ object TokenVerification {
       // Fail closed on a present-but-malformed cnf: never silently downgrade a
       // sender-constrained token to an unbound one.
       confirmation <- confirmationOf(claims) match {
-                        case Cnf.Unbound    => Right(None)
-                        case Cnf.Bound(c)   => Right(Some(c))
-                        case Cnf.Invalid(r) => Left((AuthError.InvalidToken.Rejected, r))
+                        case Confirmation.Unbound    => Right(None)
+                        case Confirmation.Bound(c)   => Right(Some(c))
+                        case Confirmation.Invalid(r) => Left((AuthError.InvalidToken.Rejected, r))
                       }
       // RFC 8693: a present-but-malformed act would hide who is acting on the
       // subject's behalf, so it fails the token, like a malformed cnf.
@@ -301,26 +301,27 @@ object TokenVerification {
 
   /**
     * Read the `cnf` confirmation (Nimbus-parsed): `jkt` (DPoP, RFC 9449) or `x5t#S256` (mTLS, RFC
-    * 8705). A present-but-malformed `cnf` is reported as [[Cnf.Invalid]] so a broken binding fails
-    * closed rather than silently downgrading to an unbound token. Enforcement of the binding itself
-    * happens in the middleware, which has access to the request.
+    * 8705). A present-but-malformed `cnf` is reported as [[Confirmation.Invalid]] so a broken
+    * binding fails closed rather than silently downgrading to an unbound token. Enforcement of the
+    * binding itself happens in the middleware, which has access to the request.
     */
-  private def confirmationOf(claims: JWTClaimsSet): Cnf = {
+  private def confirmationOf(claims: JWTClaimsSet): Confirmation = {
     val jkt = Option(JWKThumbprintConfirmation.parse(claims)).map(_.getValue.toString)
     val x5t = Option(X509CertificateConfirmation.parse(claims)).map(_.getValue.toString)
     (jkt, x5t) match {
-      case (None, None)    => Cnf.Unbound
+      case (None, None)    => Confirmation.Unbound
       case (Some(j), None) =>
         JwkThumbprint.option(j) match {
-          case Some(t) => Cnf.Bound(ConfirmationClaim.DPoP(t))
-          case None    => Cnf.Invalid("cnf.jkt is not a valid base64url SHA-256 thumbprint")
+          case Some(t) => Confirmation.Bound(ConfirmationClaim.DPoP(t))
+          case None    => Confirmation.Invalid("cnf.jkt is not a valid base64url SHA-256 thumbprint")
         }
       case (None, Some(c)) =>
         CertificateThumbprint.option(c) match {
-          case Some(t) => Cnf.Bound(ConfirmationClaim.MutualTls(t))
-          case None    => Cnf.Invalid("cnf.x5t#S256 is not a valid base64url SHA-256 thumbprint")
+          case Some(t) => Confirmation.Bound(ConfirmationClaim.MutualTls(t))
+          case None    =>
+            Confirmation.Invalid("cnf.x5t#S256 is not a valid base64url SHA-256 thumbprint")
         }
-      case (Some(_), Some(_)) => Cnf.Invalid("cnf carries both jkt and x5t#S256")
+      case (Some(_), Some(_)) => Confirmation.Invalid("cnf carries both jkt and x5t#S256")
     }
   }
 

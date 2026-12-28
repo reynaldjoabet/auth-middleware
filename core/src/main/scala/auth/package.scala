@@ -23,7 +23,7 @@ type NonBlank =
 type ClientIdentifier   = Match["^[A-Za-z0-9._~:/-]{1,128}$"]
 type Base64UrlNoPadding = Match["^[A-Za-z0-9_-]+$"]
 // SHA-256 base64url is exactly 43 chars (cnf.jkt, cnf.x5t#S256, ath).
-type Base64UrlSha256 = Match["^[A-Za-z0-9_-]{43}$"]
+type Base64UrlSHA256 = Match["^[A-Za-z0-9_-]{43}$"]
 
 // 3rd group + (signature REQUIRED) — rejects unsecured/alg:none shape.
 type JwtCompact = Match["^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"]
@@ -35,13 +35,13 @@ type JweCompact =
   ]
 
 type PkceS256Challenge = Match["^[A-Za-z0-9_-]{43}$"]
-type PkceVerifierC     = Match["^[A-Za-z0-9\\-._~]{43,128}$"]
+type PkceVerifierText  = Match["^[A-Za-z0-9\\-._~]{43,128}$"]
 
 // Values you MINT — strict entropy/charset is appropriate.
 type OAuthState = Match["^[\\x21\\x23-\\x5B\\x5D-\\x7E]{16,2048}$"]
 type OidcNonce  = Match["^[A-Za-z0-9._~-]{16,64}$"]
 // jti is opaque (RFC 7519)Only bound size.
-type JwtIdC = NonBlank & MaxLength[256]
+type JwtIdText = NonBlank & MaxLength[256]
 
 type NonNegativeMinorUnits = GreaterEqual[0]
 type PositiveMinorUnits    = Greater[0]
@@ -54,11 +54,11 @@ type MaxAuthAge = MaxAuthAge.T
 object MaxAuthAge extends RefinedType[Int, GreaterEqual[0]]
 
 // RFC 9126: request_uri is urn:ietf:params:oauth:request_uri:<ref> (or an https URI).
-type RequestUriC =
+type RequestUriText =
   Match["^(urn:ietf:params:oauth:request_uri:.+|https://[^#\\s]+)$"]
 
 // optional, but worth validating fintech PII.
-type EmailAddressC = Match["^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"]
+type EmailAddressText = Match["^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"]
 
 type NonEmptyList[A] = List[A] :| MinLength[1]
 type NonEmptySet[A]  = Set[A] :| MinLength[1]
@@ -93,8 +93,8 @@ object Subject
 type ScopeToken = ScopeToken.T
 object ScopeToken extends RefinedType[String, Match["^[A-Za-z0-9._~:/-]{1,128}$"]]
 // use this when PARSING scopes from a token issued elsewhere (RFC 6749 NQCHAR).
-type ScopeTokenRfc = ScopeTokenRfc.T
-object ScopeTokenRfc extends RefinedType[String, Match["^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$"]]
+type ReceivedScopeToken = ReceivedScopeToken.T
+object ReceivedScopeToken extends RefinedType[String, Match["^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$"]]
 
 type AuthorizationCode = AuthorizationCode.T
 object AuthorizationCode extends RefinedType[String, NonBlank]
@@ -122,7 +122,7 @@ object State extends RefinedType[String, OAuthState]
 type Nonce = Nonce.T
 object Nonce extends RefinedType[String, OidcNonce]
 type JwtId = JwtId.T
-object JwtId extends RefinedType[String, JwtIdC] // SHA-256 fixed length.
+object JwtId extends RefinedType[String, JwtIdText] // SHA-256 fixed length.
 
 // You mint it → you control the format → total construction from a trusted generator.
 type MintedJwtId = MintedJwtId.T
@@ -162,14 +162,14 @@ type Acr = Acr.T
 object Acr extends RefinedType[String, NonBlank]
 
 type JwkThumbprint = JwkThumbprint.T
-object JwkThumbprint extends RefinedType[String, Base64UrlSha256]
+object JwkThumbprint extends RefinedType[String, Base64UrlSHA256]
 type CertificateThumbprint = CertificateThumbprint.T
-object CertificateThumbprint extends RefinedType[String, Base64UrlSha256]
+object CertificateThumbprint extends RefinedType[String, Base64UrlSHA256]
 type AccessTokenHash = AccessTokenHash.T // DPoP ath
-object AccessTokenHash extends RefinedType[String, Base64UrlSha256]
+object AccessTokenHash extends RefinedType[String, Base64UrlSHA256]
 
 type RequestUri = RequestUri.T
-object RequestUri extends RefinedType[String, RequestUriC]
+object RequestUri extends RefinedType[String, RequestUriText]
 // RFC 8707 resource indicator.
 type ResourceIndicator = ResourceIndicator.T
 object ResourceIndicator extends RefinedType[String, HttpsUriNoFragment]
@@ -183,7 +183,7 @@ type DpopNonce = DpopNonce.T
 object DpopNonce extends RefinedType[String, Match["^[A-Za-z0-9_-]{1,256}$"]]
 
 type EmailAddress = EmailAddress.T
-object EmailAddress extends RefinedType[String, EmailAddressC]
+object EmailAddress extends RefinedType[String, EmailAddressText]
 
 enum ClientAuthenticationMethod {
   case PrivateKeyJwt, TlsClientAuth, SelfSignedTlsClientAuth
@@ -233,7 +233,7 @@ enum ConfirmationClaim {
 /**
   * The three outcomes of reading the RFC 7800 `cnf` confirmation.
   */
-enum Cnf derives CanEqual {
+enum Confirmation derives CanEqual {
 
   case Unbound                         // no cnf present — not sender-constrained
   case Bound(claim: ConfirmationClaim) // a well-formed jkt / x5t#S256 binding

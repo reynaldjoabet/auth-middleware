@@ -50,7 +50,7 @@ object KafkaInvalidations {
       .scoped(consume(store, settings))
       .catchAllCause(cause =>
         ZIO.logWarningCause("The invalidation consumer failed, connecting again", cause) @@
-          LogContext.kv("topic" -> settings.topic, "retryIn" -> settings.retryBackoff)
+          LogContext.details("topic" -> settings.topic, "retryIn" -> settings.retryBackoff)
       ) *> ZIO.sleep(ZDuration.fromScala(settings.retryBackoff))).forever
 
   private def consumerSettings(
@@ -98,7 +98,7 @@ object KafkaInvalidations {
       _       <- started.succeed(start)
       applied <- Ref.make(start)
       _       <- ZIO.logInfo("Following the invalidation topic") @@
-             LogContext.kv(
+             LogContext.details(
                "topic"      -> settings.topic,
                "partitions" -> partitions.size,
                "from"       -> from
@@ -132,7 +132,7 @@ object KafkaInvalidations {
         case Right(invalidation) => store.apply(invalidation)
         case Left(problem)       =>
           ZIO.logError("Skipping a record that is not a token invalidation") @@
-            LogContext.kv(
+            LogContext.details(
               "topic"     -> record.topic,
               "partition" -> record.partition,
               "offset"    -> record.offset,

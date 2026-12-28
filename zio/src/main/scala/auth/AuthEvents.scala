@@ -16,9 +16,9 @@ final class AuthEvents(
   private val rejected = new LogRateLimiter(maxLinesPerSecond)
   private val errors   = new LogRateLimiter(maxLinesPerSecond)
 
-  def succeeded(ctx: AuthContext): UIO[Unit] =
+  def succeeded(context: AuthContext): UIO[Unit] =
     telemetry.decided("success") *>
-      whenDebug(ZIO.logDebug("Authentication succeeded") @@ LogContext.kv("context" -> ctx))
+      whenDebug(ZIO.logDebug("Authentication succeeded") @@ LogContext.details("context" -> context))
 
   def failed(error: AuthError, detail: String): UIO[Unit] = {
     val outcome = outcomeCode(error)
@@ -26,12 +26,12 @@ final class AuthEvents(
       case AuthError.ValidationUnavailable =>
         limited(errors)(suppressed =>
           ZIO.logError("Token validation unavailable") @@
-            LogContext.kv(("outcome" -> outcome) :: ("detail" -> detail) :: suppressed*)
+            LogContext.details(("outcome" -> outcome) :: ("detail" -> detail) :: suppressed*)
         )
       case other =>
         limited(rejected)(suppressed =>
           ZIO.logInfo("Authentication rejected") @@
-            LogContext.kv(
+            LogContext.details(
               ("outcome" -> outcome) :: ("error" -> other) :: ("detail" -> detail) :: suppressed*
             )
         )
@@ -45,7 +45,7 @@ final class AuthEvents(
   def challenged(error: AuthError, detail: String): UIO[Unit] = {
     val outcome = outcomeCode(error)
     telemetry.challenged(outcome) *> whenDebug(
-      ZIO.logDebug("Challenge issued") @@ LogContext.kv("outcome" -> outcome, "detail" -> detail)
+      ZIO.logDebug("Challenge issued") @@ LogContext.details("outcome" -> outcome, "detail" -> detail)
     )
   }
 

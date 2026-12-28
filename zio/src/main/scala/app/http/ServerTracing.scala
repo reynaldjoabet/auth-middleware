@@ -19,9 +19,9 @@ object ServerTracing {
 
   private type H = Handler[Any, Response, Request, Response]
 
-  def apply(tracing: Tracing, excludedPaths: Set[String])(h: H): H =
+  def apply(tracing: Tracing, excludedPaths: Set[String])(handler: H): H =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
-      if (excludedPaths.contains(request.path.encode)) h(request)
+      if (excludedPaths.contains(request.path.encode)) handler(request)
       else
         tracing.extractSpan(
           TraceContextPropagator.default,
@@ -35,7 +35,7 @@ object ServerTracing {
             StatusMapper.failureNoException[Response](statusOf),
             StatusMapper.successNoDescription[Response](statusOf)
           )
-        )(h(request).tapBoth(record(tracing, _), record(tracing, _)))
+        )(handler(request).tapBoth(record(tracing, _), record(tracing, _)))
     })
 
   private def record(tracing: Tracing, response: Response) =

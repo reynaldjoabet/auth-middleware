@@ -39,18 +39,18 @@ class CredentialExtractionBench {
   private val rejected: String = header + " "
 
   @Benchmark
-  def tables(bh: Blackhole): Unit = bh.consume(CredentialExtraction.fastTokenCredentials(header))
+  def tables(blackhole: Blackhole): Unit = blackhole.consume(CredentialExtraction.fastTokenCredentials(header))
 
   @Benchmark
-  def charRanges(bh: Blackhole): Unit = bh.consume(CredentialExtractionBench.reference(header))
+  def charRanges(blackhole: Blackhole): Unit = blackhole.consume(CredentialExtractionBench.reference(header))
 
   @Benchmark
-  def tablesRejected(bh: Blackhole): Unit =
-    bh.consume(CredentialExtraction.fastTokenCredentials(rejected))
+  def tablesRejected(blackhole: Blackhole): Unit =
+    blackhole.consume(CredentialExtraction.fastTokenCredentials(rejected))
 
   @Benchmark
-  def charRangesRejected(bh: Blackhole): Unit =
-    bh.consume(CredentialExtractionBench.reference(rejected))
+  def charRangesRejected(blackhole: Blackhole): Unit =
+    blackhole.consume(CredentialExtractionBench.reference(rejected))
 
 }
 

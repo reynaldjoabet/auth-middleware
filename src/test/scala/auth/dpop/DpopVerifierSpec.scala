@@ -25,23 +25,23 @@ class DpopVerifierSpec extends DpopBaseSuite {
 
   import TestTokens.*
 
-  private def assertDpopRejected(resp: Response[IO]): IO[Unit] = IO {
-    assertEquals(resp.status, Status.Unauthorized)
+  private def assertDpopRejected(response: Response[IO]): IO[Unit] = IO {
+    assertEquals(response.status, Status.Unauthorized)
     assert(
-      challengeOf(resp).contains("""error="invalid_dpop_proof""""),
-      challengeOf(resp)
+      challengeOf(response).contains("""error="invalid_dpop_proof""""),
+      challengeOf(response)
     )
   }
 
   test("accepts a DPoP-bound token with a valid proof") {
     val token = sign(dpopBoundClaims())
-    app().use { a =>
+    app().use { httpApp =>
       for {
-        resp <- a.run(
-                  dpopRequest(token, dpopProof("GET", accountsUri.renderString, token))
-                )
-        _     = assertEquals(resp.status, Status.Ok)
-        body <- resp.as[String]
+        response <- httpApp.run(
+                      dpopRequest(token, dpopProof("GET", accountsUri.renderString, token))
+                    )
+        _     = assertEquals(response.status, Status.Ok)
+        body <- response.as[String]
       } yield assertEquals(body, "user-123")
     }
   }
@@ -56,11 +56,11 @@ class DpopVerifierSpec extends DpopBaseSuite {
     )
     val token = sign(mtlsBoundClaims(x5t))
     app().use { a =>
-      a.run(dpopRequest(token, "unused-proof")).map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      a.run(dpopRequest(token, "unused-proof")).map { response =>
+        assertEquals(response.status, Status.Unauthorized)
         assert(
-          challengeOf(resp).contains("""error="invalid_token""""),
-          challengeOf(resp)
+          challengeOf(response).contains("""error="invalid_token""""),
+          challengeOf(response)
         )
       }
     }
@@ -69,11 +69,11 @@ class DpopVerifierSpec extends DpopBaseSuite {
   test("rejects a replayed proof (same jti)") {
     val token = sign(dpopBoundClaims())
     val proof = dpopProof("GET", accountsUri.renderString, token)
-    app().use { a =>
+    app().use { httpApp =>
       for {
-        first <- a.run(dpopRequest(token, proof))
+        first <- httpApp.run(dpopRequest(token, proof))
         _      = assertEquals(first.status, Status.Ok)
-        again <- a.run(dpopRequest(token, proof))
+        again <- httpApp.run(dpopRequest(token, proof))
         _     <- assertDpopRejected(again)
       } yield ()
     }
@@ -171,11 +171,11 @@ class DpopVerifierSpec extends DpopBaseSuite {
   test("rejects a DPoP-bound token presented as Bearer (binding downgrade)") {
     val token = sign(dpopBoundClaims())
     app().use { a =>
-      a.run(bearerRequest(token)).map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      a.run(bearerRequest(token)).map { response =>
+        assertEquals(response.status, Status.Unauthorized)
         assert(
-          challengeOf(resp).contains("""error="invalid_token""""),
-          challengeOf(resp)
+          challengeOf(response).contains("""error="invalid_token""""),
+          challengeOf(response)
         )
       }
     }
@@ -186,8 +186,8 @@ class DpopVerifierSpec extends DpopBaseSuite {
     app().use(
       _.run(
         dpopRequest(token, dpopProof("GET", accountsUri.renderString, token))
-      ).map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      ).map { response =>
+        assertEquals(response.status, Status.Unauthorized)
       }
     )
   }
@@ -202,11 +202,11 @@ class DpopVerifierSpec extends DpopBaseSuite {
       .run(
         dpopRequest(token, dpopProof("GET", accountsUri.renderString, token))
       )
-      .map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      .map { response =>
+        assertEquals(response.status, Status.Unauthorized)
         assert(
-          challengeOf(resp).contains("""error="invalid_token""""),
-          challengeOf(resp)
+          challengeOf(response).contains("""error="invalid_token""""),
+          challengeOf(response)
         )
       }
   }
@@ -214,11 +214,11 @@ class DpopVerifierSpec extends DpopBaseSuite {
   test("Required policy rejects plain bearer tokens") {
     val token = sign(claims())
     app(SenderConstraintPolicy.Required).use { a =>
-      a.run(bearerRequest(token)).map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      a.run(bearerRequest(token)).map { response =>
+        assertEquals(response.status, Status.Unauthorized)
         assert(
-          challengeOf(resp).contains("sender-constrained"),
-          challengeOf(resp)
+          challengeOf(response).contains("sender-constrained"),
+          challengeOf(response)
         )
       }
     }
@@ -229,8 +229,8 @@ class DpopVerifierSpec extends DpopBaseSuite {
     app(SenderConstraintPolicy.Required).use(
       _.run(
         dpopRequest(token, dpopProof("GET", accountsUri.renderString, token))
-      ).map { resp =>
-        assertEquals(resp.status, Status.Ok)
+      ).map { response =>
+        assertEquals(response.status, Status.Ok)
       }
     )
   }
@@ -245,15 +245,15 @@ class DpopVerifierSpec extends DpopBaseSuite {
 
   test("the missing-credentials challenge advertises both Bearer and DPoP") {
     app().use { a =>
-      a.run(Request[IO](Method.GET, accountsUri)).map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      a.run(Request[IO](Method.GET, accountsUri)).map { response =>
+        assertEquals(response.status, Status.Unauthorized)
         assert(
-          challengeOf(resp).contains("""Bearer realm="api""""),
-          challengeOf(resp)
+          challengeOf(response).contains("""Bearer realm="api""""),
+          challengeOf(response)
         )
         assert(
-          challengeOf(resp).contains("""DPoP algs="ES256 PS256""""),
-          challengeOf(resp)
+          challengeOf(response).contains("""DPoP algs="ES256 PS256""""),
+          challengeOf(response)
         )
       }
     }
@@ -288,13 +288,13 @@ class DpopVerifierSpec extends DpopBaseSuite {
       iat: Boolean = true,
       ath: Boolean = true
   ): String = {
-    var b = new JWTClaimsSet.Builder()
-    if (jti) b = b.jwtID(UUID.randomUUID.toString)
-    if (htm) b = b.claim("htm", "GET")
-    if (htu) b = b.claim("htu", accountsUri.renderString)
-    if (iat) b = b.issueTime(new Date())
-    if (ath) b = b.claim("ath", DpopVerifier.accessTokenHash(token))
-    signProof(b.build())
+    var builder = new JWTClaimsSet.Builder()
+    if (jti) builder = builder.jwtID(UUID.randomUUID.toString)
+    if (htm) builder = builder.claim("htm", "GET")
+    if (htu) builder = builder.claim("htu", accountsUri.renderString)
+    if (iat) builder = builder.issueTime(new Date())
+    if (ath) builder = builder.claim("ath", DpopVerifier.accessTokenHash(token))
+    signProof(builder.build())
   }
 
   private def assertProofRejected(mkProof: String => String): IO[Unit] = {
@@ -373,9 +373,9 @@ class DpopVerifierSpec extends DpopBaseSuite {
     val proof   = dpopProof("GET", accountsUri.renderString, token)
     val shared  = sharedStore()
     val cluster = for {
-      a <- node(Some(shared))
-      b <- node(Some(shared))
-    } yield (a, b)
+      firstNode  <- node(Some(shared))
+      secondNode <- node(Some(shared))
+    } yield (firstNode, secondNode)
     cluster.use { case (nodeA, nodeB) =>
       for {
         first <- nodeA.run(dpopRequest(token, proof))
@@ -391,9 +391,9 @@ class DpopVerifierSpec extends DpopBaseSuite {
     val token   = sign(dpopBoundClaims())
     val proof   = dpopProof("GET", accountsUri.renderString, token)
     val cluster = for {
-      a <- node(None)
-      b <- node(None)
-    } yield (a, b)
+      firstNode  <- node(None)
+      secondNode <- node(None)
+    } yield (firstNode, secondNode)
     cluster.use { case (nodeA, nodeB) =>
       for {
         first <- nodeA.run(dpopRequest(token, proof))
@@ -409,11 +409,11 @@ class DpopVerifierSpec extends DpopBaseSuite {
   test("a replayed proof is rejected by the default in-memory store") {
     val token = sign(dpopBoundClaims())
     val proof = dpopProof("GET", accountsUri.renderString, token)
-    node(None).use { a =>
+    node(None).use { httpApp =>
       for {
-        first  <- a.run(dpopRequest(token, proof))
+        first  <- httpApp.run(dpopRequest(token, proof))
         _       = assertEquals(first.status, Status.Ok)
-        replay <- a.run(dpopRequest(token, proof))
+        replay <- httpApp.run(dpopRequest(token, proof))
         _      <- assertDpopRejected(replay)
       } yield ()
     }
@@ -439,11 +439,11 @@ class DpopVerifierSpec extends DpopBaseSuite {
     // Same jti, wrong method: rejected by Nimbus before the store is touched,
     // so the legitimate proof carrying that jti still goes through.
     val forged = dpopProof("POST", accountsUri.renderString, token, jti = jti)
-    node(Some(sharedStore())).use { a =>
+    node(Some(sharedStore())).use { httpApp =>
       for {
-        bad <- a.run(dpopRequest(token, forged))
+        bad <- httpApp.run(dpopRequest(token, forged))
         _   <- assertDpopRejected(bad)
-        ok  <- a.run(dpopRequest(token, good))
+        ok  <- httpApp.run(dpopRequest(token, good))
       } yield assertEquals(ok.status, Status.Ok)
     }
   }

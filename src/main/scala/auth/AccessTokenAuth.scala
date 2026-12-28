@@ -82,9 +82,9 @@ object AccessTokenAuth {
         req: Request[F],
         scheme: TokenScheme,
         token: String,
-        ctx: AuthContext
+        context: AuthContext
     ): F[Either[AuthError, Unit]] =
-      SenderConstraint.of(ctx, scheme, senderConstraint) match {
+      SenderConstraint.of(context, scheme, senderConstraint) match {
         case SenderConstraint.Accepted               => pass
         case SenderConstraint.Refused(error, detail) => fail(error, detail)
         case SenderConstraint.Proof(jkt)             =>
@@ -121,9 +121,9 @@ object AccessTokenAuth {
               .as(err.asLeft)
           case Right((scheme, token)) =>
             (for {
-              ctx <- EitherT(validator.validate(token))
-              _   <- EitherT(senderConstraintCheck(req, scheme, token, ctx))
-            } yield ctx).value
+              context <- EitherT(validator.validate(token))
+              _       <- EitherT(senderConstraintCheck(req, scheme, token, context))
+            } yield context).value
         }
       }
 
@@ -145,20 +145,20 @@ object AccessTokenAuth {
       case Some(verifier) =>
         routes =>
           Kleisli { (req: Request[F]) =>
-            base(routes)(req).semiflatMap { resp =>
+            base(routes)(req).semiflatMap { response =>
               if (
                 !usesDpopScheme(req) ||
-                resp.headers.get(DpopNonceHeader).isDefined
+                response.headers.get(DpopNonceHeader).isDefined
               )
-                resp.pure[F]
+                response.pure[F]
               else
                 // The request itself already succeeded or failed on its own
                 // merits; failing to mint its rotation nonce must not change
                 // that. The client simply gets a challenge on its next call.
                 verifier.nextNonce(req).attempt.map {
                   case Right(Some(n)) =>
-                    resp.putHeaders(Header.Raw(DpopNonceHeader, n.value: String))
-                  case Right(None) | Left(_) => resp
+                    response.putHeaders(Header.Raw(DpopNonceHeader, n.value: String))
+                  case Right(None) | Left(_) => response
                 }
             }
           }
@@ -215,7 +215,7 @@ object AccessTokenAuth {
     * challenge names no scope, as there is none the client could ask for instead.
     *
     * The check covers the common fields only. Compare the API-specific fields of the entry (an
-    * amount, an account) in the handler, using `requirement.firstMatch(ctx)`.
+    * amount, an account) in the handler, using `requirement.firstMatch(context)`.
     */
   def requireAuthorizationDetail[F[_]: Monad](
       requirement: AuthorizationDetailRequirement,
@@ -248,8 +248,8 @@ object AccessTokenAuth {
   ): AuthedRoutes[AuthContext, F] = {
     require(roles.nonEmpty || scopes.nonEmpty, "requireAny needs at least one role or scope")
     Kleisli { req =>
-      val ctx = req.context
-      if (roles.exists(ctx.hasRole) || scopes.exists(ctx.hasScope)) routes(req)
+      val context = req.context
+      if (roles.exists(context.hasRole) || scopes.exists(context.hasScope)) routes(req)
       else
         OptionT.pure[F](
           errorResponse(AuthError.InsufficientScope(scopes.map(_.value)), realm, None)

@@ -210,8 +210,8 @@ object DpopVerifier {
         case Left(e) => nonceStoreUnavailable(e)
       }
 
-    private def nonceStoreUnavailable(e: Throwable): F[Either[AuthError, Unit]] =
-      fail(AuthError.ValidationUnavailable, s"DPoP nonce store unavailable: ${e.getMessage}")
+    private def nonceStoreUnavailable(error: Throwable): F[Either[AuthError, Unit]] =
+      fail(AuthError.ValidationUnavailable, s"DPoP nonce store unavailable: ${error.getMessage}")
 
     private def fail(error: AuthError, detail: String): F[Either[AuthError, Unit]] =
       events.authFailed(error, detail).as(error.asLeft)

@@ -19,7 +19,7 @@ import org.typelevel.otel4s.Attribute
   */
 trait AuthEvents[F[_]] {
 
-  def authSucceeded(ctx: AuthContext): F[Unit]
+  def authSucceeded(context: AuthContext): F[Unit]
   def authFailed(error: AuthError, internalDetail: String): F[Unit]
 
   /**
@@ -36,7 +36,7 @@ trait AuthEvents[F[_]] {
 object AuthEvents {
 
   def noop[F[_]: Applicative]: AuthEvents[F] = new AuthEvents[F] {
-    def authSucceeded(ctx: AuthContext): F[Unit]                      = Applicative[F].unit
+    def authSucceeded(context: AuthContext): F[Unit]                  = Applicative[F].unit
     def authFailed(error: AuthError, internalDetail: String): F[Unit] =
       Applicative[F].unit
     override def challengeIssued(
@@ -64,12 +64,12 @@ object AuthEvents {
       private val rejected = new LogRateLimiter(maxLinesPerSecond)
       private val errors   = new LogRateLimiter(maxLinesPerSecond)
 
-      def authSucceeded(ctx: AuthContext): F[Unit] =
+      def authSucceeded(context: AuthContext): F[Unit] =
         Sync[F]
           .delay(log.isDebugEnabled)
           .ifM(
             TraceLogging.withTraceContext() {
-              log.debug("authentication succeeded: {}", ctx)
+              log.debug("authentication succeeded: {}", context)
             },
             Sync[F].unit
           )
@@ -146,7 +146,7 @@ object AuthEvents {
                       )
                       .create
     } yield new AuthEvents[F] {
-      def authSucceeded(ctx: AuthContext): F[Unit] =
+      def authSucceeded(context: AuthContext): F[Unit] =
         decisions.inc(Attribute("auth.outcome", "success"))
 
       def authFailed(error: AuthError, internalDetail: String): F[Unit] =
@@ -165,8 +165,8 @@ object AuthEvents {
     */
   def combine[F[_]: Applicative](sinks: AuthEvents[F]*): AuthEvents[F] =
     new AuthEvents[F] {
-      def authSucceeded(ctx: AuthContext): F[Unit] =
-        sinks.toList.traverse_(_.authSucceeded(ctx))
+      def authSucceeded(context: AuthContext): F[Unit] =
+        sinks.toList.traverse_(_.authSucceeded(context))
 
       def authFailed(error: AuthError, internalDetail: String): F[Unit] =
         sinks.toList.traverse_(_.authFailed(error, internalDetail))

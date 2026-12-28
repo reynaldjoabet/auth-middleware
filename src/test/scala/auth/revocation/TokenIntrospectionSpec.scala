@@ -24,7 +24,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
 
   import TokenIntrospection.{IntrospectionConfig, Result}
 
-  private val cfg = IntrospectionConfig(
+  private val introspectionConfig = IntrospectionConfig(
     endpoint = uri"https://as.test.example/introspect",
     clientId = "rs-client",
     clientSecret = "s3cret"
@@ -63,7 +63,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
     for {
       calls         <- Ref.of[IO, Int](0)
       introspection <- TokenIntrospection.http4s[IO](
-                         cfg,
+                         introspectionConfig,
                          stubClient(
                            calls,
                            token =>
@@ -78,8 +78,9 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
   test("active=false is Inactive") {
     for {
       calls         <- Ref.of[IO, Int](0)
-      introspection <- TokenIntrospection
-                         .http4s[IO](cfg, stubClient(calls, _ => activeAnswer(false)))
+      introspection <-
+        TokenIntrospection
+          .http4s[IO](introspectionConfig, stubClient(calls, _ => activeAnswer(false)))
       result <- introspection.check("t")
     } yield assertEquals(result, Result.Inactive)
   }
@@ -88,7 +89,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
     for {
       calls         <- Ref.of[IO, Int](0)
       introspection <- TokenIntrospection.http4s[IO](
-                         cfg,
+                         introspectionConfig,
                          stubClient(
                            calls,
                            _ => IO.pure(Response[IO](Status.InternalServerError))
@@ -104,7 +105,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
     for {
       calls         <- Ref.of[IO, Int](0)
       introspection <- TokenIntrospection.http4s[IO](
-                         cfg.copy(requestTimeout = 100.millis),
+                         introspectionConfig.copy(requestTimeout = 100.millis),
                          stubClient(calls, _ => IO.never)
                        )
       result <- introspection.check("t")
@@ -115,7 +116,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
     for {
       calls         <- Ref.of[IO, Int](0)
       introspection <- TokenIntrospection.http4s[IO](
-                         cfg,
+                         introspectionConfig,
                          stubClient(
                            calls,
                            _ => IO.pure(Response[IO](Status.Ok).withEntity("not json"))
@@ -128,8 +129,9 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
   test("definitive answers are cached: one upstream call for two checks") {
     for {
       calls         <- Ref.of[IO, Int](0)
-      introspection <- TokenIntrospection
-                         .http4s[IO](cfg, stubClient(calls, _ => activeAnswer(true)))
+      introspection <-
+        TokenIntrospection
+          .http4s[IO](introspectionConfig, stubClient(calls, _ => activeAnswer(true)))
       first  <- introspection.check("t")
       second <- introspection.check("t")
       count  <- calls.get
@@ -145,7 +147,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
       calls         <- Ref.of[IO, Int](0)
       healthy       <- Ref.of[IO, Boolean](false)
       introspection <- TokenIntrospection.http4s[IO](
-                         cfg,
+                         introspectionConfig,
                          stubClient(
                            calls,
                            _ =>
@@ -170,7 +172,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
     for {
       calls         <- Ref.of[IO, Int](0)
       introspection <- TokenIntrospection.http4s[IO](
-                         cfg.copy(cacheTtl = Duration.Zero),
+                         introspectionConfig.copy(cacheTtl = Duration.Zero),
                          stubClient(calls, _ => activeAnswer(true))
                        )
       _     <- introspection.check("t")

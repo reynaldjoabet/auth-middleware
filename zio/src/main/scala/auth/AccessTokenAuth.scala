@@ -9,7 +9,7 @@ import AccessTokenAuth.NonceHeader
 /**
   * Access-token authentication for zio-http routes — the ZIO counterpart of the http4s service's
   * `AccessTokenAuth.middleware`. Routes wrapped with it read the authenticated principal with
-  * `withContext((ctx: AuthContext) => …)`.
+  * `withContext((context: AuthContext) => …)`.
   *
   * What a request presents ([[CredentialExtraction]]), which check its token needs
   * ([[SenderConstraint]]) and what a refusal looks like ([[AuthChallenge]]) come from the shared
@@ -41,7 +41,7 @@ final class AccessTokenAuth(
 
   private val aspect: HandlerAspect[Any, AuthContext] =
     HandlerAspect.interceptIncomingHandler(Handler.fromFunctionZIO[Request] { request =>
-      authenticate(request).mapBoth(challenge, ctx => (request, ctx))
+      authenticate(request).mapBoth(challenge, context => (request, context))
     })
 
   private def authenticate(request: Request): IO[AuthError, AuthContext] =
@@ -53,8 +53,8 @@ final class AccessTokenAuth(
       case Left(error)            => refuse(error, "no usable credentials on request")
       case Right((scheme, token)) =>
         for {
-          ctx <- validator.validate(token).absolve
-          _   <- SenderConstraint.of(ctx, scheme, policy) match {
+          context <- validator.validate(token).absolve
+          _   <- SenderConstraint.of(context, scheme, policy) match {
                  case SenderConstraint.Accepted               => ZIO.unit
                  case SenderConstraint.Refused(error, detail) => refuse(error, detail)
                  case SenderConstraint.Proof(jkt)             =>
@@ -71,7 +71,7 @@ final class AccessTokenAuth(
                      .flatMap(source => Mtls.verify(source.extract(request), x5tS256))
                      .fold(refuse(_, _), ZIO.succeed(_))
                }
-        } yield ctx
+        } yield context
     }
 
   /**
@@ -81,7 +81,7 @@ final class AccessTokenAuth(
     */
   private def rotateNonce(
       verifier: DpopVerifier
-  )(h: Handler[Any, Response, Request, Response]): Handler[Any, Response, Request, Response] =
+  )(handler: Handler[Any, Response, Request, Response]): Handler[Any, Response, Request, Response] =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
       def withNonce(response: Response): UIO[Response] =
         if (!usesDpop(request) || response.headers.rawHeaders(NonceHeader).nonEmpty)
@@ -90,16 +90,16 @@ final class AccessTokenAuth(
           verifier
             .nextNonce(request)
             .foldZIO(
-              e =>
+              error =>
                 ZIO
-                  .logWarningCause("No DPoP nonce for this answer", Cause.fail(e))
+                  .logWarningCause("No DPoP nonce for this answer", Cause.fail(error))
                   .as(response),
               next =>
                 ZIO.succeed(
                   next.fold(response)(nonce => response.addHeader(NonceHeader, nonce.value: String))
                 )
             )
-      h(request).foldZIO(withNonce(_).flip, withNonce)
+      handler(request).foldZIO(withNonce(_).flip, withNonce)
     })
 
   private def usesDpop(request: Request): Boolean =

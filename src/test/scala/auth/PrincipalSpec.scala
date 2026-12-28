@@ -18,35 +18,35 @@ class PrincipalSpec extends FunSuite {
       .expirationTime(new Date(System.currentTimeMillis() + 60000))
 
   test("parses space-delimited scopes") {
-    val p = Principal.from(
+    val principal = Principal.from(
       base().claim("scope", "accounts:read payments:write").build()
     )
-    assert(p.hasScope("accounts:read"))
-    assert(p.hasScope("payments:write"))
-    assert(!p.hasScope("admin"))
+    assert(principal.hasScope("accounts:read"))
+    assert(principal.hasScope("payments:write"))
+    assert(!principal.hasScope("admin"))
   }
 
   test("parses amr as a string list") {
-    val p = Principal.from(
+    val principal = Principal.from(
       base().claim("amr", java.util.List.of("pwd", "webauthn")).build()
     )
-    assert(p.amr.contains("webauthn"))
-    assert(p.amr.contains("pwd"))
+    assert(principal.amr.contains("webauthn"))
+    assert(principal.amr.contains("pwd"))
   }
 
   test("extracts cnf.jkt for a DPoP-bound token") {
-    val p = Principal.from(
+    val principal = Principal.from(
       base().claim("cnf", java.util.Map.of("jkt", "Gpzr...thumb")).build()
     )
-    assertEquals(p.cnfJkt, "Gpzr...thumb")
+    assertEquals(principal.cnfJkt, "Gpzr...thumb")
   }
 
   test("cnfJkt is null for a plain bearer token") {
-    val p = Principal.from(base().claim("scope", "accounts:read").build())
-    assertEquals(p.cnfJkt, null)
-    assert(p.amr.isEmpty)
-    assertEquals(p.subject, "user-123")
-    assertEquals(p.clientId, "mobile-app")
+    val principal = Principal.from(base().claim("scope", "accounts:read").build())
+    assertEquals(principal.cnfJkt, null)
+    assert(principal.amr.isEmpty)
+    assertEquals(principal.subject, "user-123")
+    assertEquals(principal.clientId, "mobile-app")
   }
 
 }

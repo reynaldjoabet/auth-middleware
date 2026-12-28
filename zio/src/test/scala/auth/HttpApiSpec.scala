@@ -18,8 +18,8 @@ object HttpApiSpec extends ZIOSpecDefault {
 
   import TestTokens.*
 
-  private def call(h: HttpApi.H, request: Request): Task[Response] =
-    ZIO.scoped(h.runZIO(request).merge)
+  private def call(handler: HttpApi.H, request: Request): Task[Response] =
+    ZIO.scoped(handler.runZIO(request).merge)
 
   private def get(path: String): Request = Request.get(URL(Path.decode(path)))
 
@@ -30,10 +30,10 @@ object HttpApiSpec extends ZIOSpecDefault {
 
   def spec = suite("HttpApi")(
     test("request id: a safe inbound id is echoed, an unsafe one is replaced") {
-      val h = HttpApi.requestId(ok)
+      val handler = HttpApi.requestId(ok)
       for {
-        safe     <- call(h, get("/").addHeader("X-Request-ID", "abc-123"))
-        injected <- call(h, get("/").addHeader("X-Request-ID", "a\nb"))
+        safe     <- call(handler, get("/").addHeader("X-Request-ID", "abc-123"))
+        injected <- call(handler, get("/").addHeader("X-Request-ID", "a\nb"))
       } yield assertTrue(
         ids(safe) == List("abc-123"),
         ids(injected).size == 1,
@@ -46,10 +46,10 @@ object HttpApiSpec extends ZIOSpecDefault {
         entered <- Promise.make[Nothing, Unit]
         release <- Promise.make[Nothing, Unit]
         stalled  = Handler.fromZIO(entered.succeed(()) *> release.await.as(Response.text("ok")))
-        h        = HttpApi.loadShedding(inFlight, max = 1)(stalled)
-        held    <- call(h, get("/me")).fork
+        handler        = HttpApi.loadShedding(inFlight, max = 1)(stalled)
+        held    <- call(handler, get("/me")).fork
         _       <- entered.await // the only permit is now taken
-        shed    <- call(h, get("/me"))
+        shed    <- call(handler, get("/me"))
         probe   <- call(HttpApi.loadShedding(inFlight, max = 1)(ok), get("/health"))
         _       <- release.succeed(())
         served  <- held.join

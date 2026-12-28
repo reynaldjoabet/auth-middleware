@@ -30,10 +30,10 @@ class RedisSettingsSpec extends FunSuite {
   }
 
   test("a non-empty node list constructs and maps to a Sage config") {
-    val s = settings(List(RedisEndpoint("localhost", 6379)))
-    assertEquals(s.nodes.size, 1)
+    val redis = settings(List(RedisEndpoint("localhost", 6379)))
+    assertEquals(redis.nodes.size, 1)
     // toSageConfig must not throw for a valid single-node standalone setup.
-    val _ = s.toSageConfig
+    val _ = redis.toSageConfig
   }
 
 }

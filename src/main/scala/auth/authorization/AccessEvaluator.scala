@@ -66,14 +66,14 @@ object AuthZen {
     * user, so policy can tell "the user" from "a service on the user's behalf". Prior actors are
     * not sent: RFC 8693 §4.1 forbids using them in access-control decisions.
     */
-  def subjectOf(ctx: AuthContext): Subject = {
+  def subjectOf(context: AuthContext): Subject = {
     val properties = JsonObject.fromIterable(
-      ctx.tenant.map(t => "tenant" -> Json.fromString(t.value)).toList ++
-        ctx.clientId.map(c => "client_id" -> Json.fromString(c.value)).toList ++
-        ctx.actor.map(a => "act" -> currentActor(a)).toList
+      context.tenant.map(t => "tenant" -> Json.fromString(t.value)).toList ++
+        context.clientId.map(c => "client_id" -> Json.fromString(c.value)).toList ++
+        context.actor.map(a => "act" -> currentActor(a)).toList
     )
-    if (AuthContext.userPresent(ctx)) Subject("user", ctx.subject.value, properties)
-    else Subject("client", ctx.clientId.fold(ctx.subject.value)(_.value), properties)
+    if (AuthContext.userPresent(context)) Subject("user", context.subject.value, properties)
+    else Subject("client", context.clientId.fold(context.subject.value)(_.value), properties)
   }
 
   // The current actor only, without its `prior` chain.
@@ -87,19 +87,19 @@ object AuthZen {
   private def withProperties(fields: (String, Json)*)(properties: JsonObject): Json =
     Json.fromFields(fields ++ Option.when(properties.nonEmpty)("properties" -> properties.asJson))
 
-  given Encoder[Request] = Encoder.instance { r =>
+  given Encoder[Request] = Encoder.instance { request =>
     Json.fromFields(
       List(
         "subject" -> withProperties(
-          "type" -> r.subject.`type`.asJson,
-          "id"   -> r.subject.id.asJson
-        )(r.subject.properties),
-        "action"   -> withProperties("name" -> r.action.name.asJson)(r.action.properties),
+          "type" -> request.subject.`type`.asJson,
+          "id"   -> request.subject.id.asJson
+        )(request.subject.properties),
+        "action"   -> withProperties("name" -> request.action.name.asJson)(request.action.properties),
         "resource" -> withProperties(
-          "type" -> r.resource.`type`.asJson,
-          "id"   -> r.resource.id.asJson
-        )(r.resource.properties)
-      ) ++ Option.when(r.context.nonEmpty)("context" -> r.context.asJson)
+          "type" -> request.resource.`type`.asJson,
+          "id"   -> request.resource.id.asJson
+        )(request.resource.properties)
+      ) ++ Option.when(request.context.nonEmpty)("context" -> request.context.asJson)
     )
   }
 

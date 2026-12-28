@@ -23,10 +23,10 @@ object Main extends IOApp.Simple {
 
   // The whole app as one Resource: revocation store (Redis or Postgres) → DB
   // pool → token validator → Ember, released in reverse on SIGTERM.
-  private def app(cfg: AppConfig): Resource[IO, Http4sServer] =
+  private def app(config: AppConfig): Resource[IO, Http4sServer] =
     for {
-      stores        <- SharedStores.resource(cfg)
-      invalidations <- Invalidations.resource(cfg)
+      stores        <- SharedStores.resource(config)
+      invalidations <- Invalidations.resource(config)
       denylist       = invalidations.fold(stores.denylist)(identity)
       // GlobalOpenTelemetry, autoconfigured via the
       // -Dotel.java.global-autoconfigure.enabled=true javaOption; noop when no
@@ -50,7 +50,7 @@ object Main extends IOApp.Simple {
       // No jti/nonce override: single node uses the in-memory jti checker and
       // config-driven stateless nonces. The shared store backs only revocation.
       server <- Server.resource[IO](
-                  Invalidations.adjust(cfg),
+                  Invalidations.adjust(config),
                   denylist,
                   events,
                   telemetry,
@@ -62,17 +62,17 @@ object Main extends IOApp.Simple {
   val run: IO[Unit] =
     // Before anything can log: scribe is configured in code, not by a file on
     // the classpath, so an unconfigured logger would silently use defaults.
-    IO(Logging.configure()) *> AppConfigLoader.load[IO].flatMap { cfg =>
+    IO(Logging.configure()) *> AppConfigLoader.load[IO].flatMap { config =>
       // Secrets (db password, nonce keys, client secrets) are `Secret`s with a
       // redacted toString, so logging config values here cannot leak them.
       IO(
         log.info(
           "Configuration loaded: http={}, db={}",
-          cfg.http,
-          cfg.db.jdbcUrl
+          config.http,
+          config.db.jdbcUrl
         )
       ) *>
-        app(cfg).use { server =>
+        app(config).use { server =>
           IO(log.info("Server listening on {}", server.address)) *> IO.never
         }
     }

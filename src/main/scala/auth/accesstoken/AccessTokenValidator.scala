@@ -192,8 +192,8 @@ object AccessTokenValidator {
                 (key, Option(cache.getIfPresent(key)))
               }
               .flatMap {
-                case (_, Some(ctx)) => checkDenylist(token, ctx)
-                case (key, None)    => verify(token, Some((cache, key)))
+                case (_, Some(context)) => checkDenylist(token, context)
+                case (key, None)        => verify(token, Some((cache, key)))
               }
         }
 
@@ -214,10 +214,10 @@ object AccessTokenValidator {
           case Right(claims) =>
             TokenVerification.contextOf(claims) match {
               case Left((err, detail)) => reject(err, detail)
-              case Right(ctx)          =>
+              case Right(context)      =>
                 remember.fold(Sync[F].unit) { case (cache, key) =>
-                  Sync[F].delay(cache.put(key, ctx))
-                } *> checkDenylist(token, ctx)
+                  Sync[F].delay(cache.put(key, context))
+                } *> checkDenylist(token, context)
             }
           case Left(e) =>
             TokenVerification.failureOf(e) match {
@@ -233,10 +233,10 @@ object AccessTokenValidator {
     // cannot dodge the denylist by omitting it.
     private def checkDenylist(
         token: String,
-        ctx: AuthContext
+        context: AuthContext
     ): F[Either[AuthError, AuthContext]] = {
       val byTokenId: F[Option[String]] =
-        Option(ctx.claims.getJWTID) match {
+        Option(context.claims.getJWTID) match {
           case None      => Sync[F].pure(None)
           case Some(jti) =>
             denylist.isRevoked(jti).map(Option.when(_)(s"jti $jti is denylisted"))
@@ -247,16 +247,16 @@ object AccessTokenValidator {
         denylist.subjects match {
           case None           => Sync[F].pure(None)
           case Some(subjects) =>
-            subjects.revokedBefore(ctx.subject.value).map {
-              case Some(before) if SubjectCutoff.covers(before, ctx.issuedAt) =>
-                Some(s"tokens of subject ${ctx.subject} issued before $before are revoked")
+            subjects.revokedBefore(context.subject.value).map {
+              case Some(before) if SubjectCutoff.covers(before, context.issuedAt) =>
+                Some(s"tokens of subject ${context.subject} issued before $before are revoked")
               case _ => None
             }
         }
       // A store we cannot reach proves nothing: fail closed with 503.
       (byTokenId, bySubject).mapN(_.orElse(_)).attempt.flatMap {
         case Right(Some(detail)) => reject(AuthError.InvalidToken.Revoked, detail)
-        case Right(None)         => checkIntrospection(token, ctx)
+        case Right(None)         => checkIntrospection(token, context)
         case Left(e)             =>
           reject(
             AuthError.ValidationUnavailable,
@@ -271,13 +271,13 @@ object AccessTokenValidator {
     // we cannot prove active.
     private def checkIntrospection(
         token: String,
-        ctx: AuthContext
+        context: AuthContext
     ): F[Either[AuthError, AuthContext]] =
       introspection match {
-        case None    => accept(ctx)
+        case None    => accept(context)
         case Some(i) =>
           i.check(token).flatMap {
-            case TokenIntrospection.Result.Active   => accept(ctx)
+            case TokenIntrospection.Result.Active   => accept(context)
             case TokenIntrospection.Result.Inactive =>
               reject(
                 AuthError.InvalidToken.Revoked,
@@ -291,8 +291,8 @@ object AccessTokenValidator {
           }
       }
 
-    private def accept(ctx: AuthContext): F[Either[AuthError, AuthContext]] =
-      events.authSucceeded(ctx).as(ctx.asRight)
+    private def accept(context: AuthContext): F[Either[AuthError, AuthContext]] =
+      events.authSucceeded(context).as(context.asRight)
 
     private def reject(
         error: AuthError,

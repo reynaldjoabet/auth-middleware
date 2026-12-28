@@ -29,11 +29,11 @@ class ErrorHandlingSpec extends CatsEffectSuite {
   }
 
   test("ErrorMapper.toResponse renders the mapped status as problem+json") {
-    val resp =
+    val response =
       ErrorMapper.toResponse[IO, AppError](AppError.NotFound("Account", "a1"))
-    assertEquals(resp.status.code, 404)
+    assertEquals(response.status.code, 404)
     assertEquals(
-      resp.contentType.map(_.mediaType),
+      response.contentType.map(_.mediaType),
       Some(ProblemDetails.MediaTypeProblemJson)
     )
   }
@@ -46,19 +46,19 @@ class ErrorHandlingSpec extends CatsEffectSuite {
         IO.raiseError(new RuntimeException("boom"))
       }
     Ref[IO].of(Option.empty[Throwable]).flatMap { logged =>
-      val mw =
+      val middleware =
         ErrorMiddleware[IO]((_, t) => logged.set(Some(t)).as("trace-123"))(boom)
-      mw.orNotFound.run(Request[IO](Method.GET, uri"/x")).flatMap { resp =>
+      middleware.orNotFound.run(Request[IO](Method.GET, uri"/x")).flatMap { response =>
         for {
-          body <- resp.as[String]
-          lg   <- logged.get
+          body        <- response.as[String]
+          loggedError <- logged.get
         } yield {
-          assertEquals(resp.status.code, 500)
+          assertEquals(response.status.code, 500)
           assertEquals(
-            resp.contentType.map(_.mediaType),
+            response.contentType.map(_.mediaType),
             Some(ProblemDetails.MediaTypeProblemJson)
           )
-          assert(lg.exists(_.getMessage == "boom"), lg.toString)
+          assert(loggedError.exists(_.getMessage == "boom"), loggedError.toString)
           assert(body.contains("trace-123"), body)
         }
       }
@@ -70,12 +70,12 @@ class ErrorHandlingSpec extends CatsEffectSuite {
       IO.raiseError(MalformedMessageBodyFailure("nope"))
     }
     Ref[IO].of(false).flatMap { called =>
-      val mw = ErrorMiddleware[IO]((_, _) => called.set(true).as("t"))(bad)
-      mw.orNotFound.run(Request[IO](Method.GET, uri"/x")).flatMap { resp =>
+      val middleware = ErrorMiddleware[IO]((_, _) => called.set(true).as("t"))(bad)
+      middleware.orNotFound.run(Request[IO](Method.GET, uri"/x")).flatMap { response =>
         called.get.map { wasCalled =>
           assert(
-            resp.status.code >= 400 && resp.status.code < 500,
-            resp.status.toString
+            response.status.code >= 400 && response.status.code < 500,
+            response.status.toString
           )
           assert(!wasCalled, "onError must not run for client decode failures")
         }

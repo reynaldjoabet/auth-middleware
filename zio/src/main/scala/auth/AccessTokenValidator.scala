@@ -46,7 +46,7 @@ final class AccessTokenValidator(
           ZIO.suspendSucceed {
             val key = TokenVerification.tokenKey(token)
             Option(cache.getIfPresent(key)) match {
-              case Some(ctx) => checkDenylist(token, ctx)
+              case Some(context) => checkDenylist(token, context)
               case None      => verify(token, Some((cache, key)))
             }
           }
@@ -61,17 +61,17 @@ final class AccessTokenValidator(
     ZIO
       .attemptBlocking(TokenVerification.verify(processor, token))
       .foldZIO(
-        e =>
-          TokenVerification.failureOf(e) match {
+        error =>
+          TokenVerification.failureOf(error) match {
             case Some((err, detail)) => reject(err, detail)
-            case None                => ZIO.die(e)
+            case None                => ZIO.die(error)
           },
         claims =>
           TokenVerification.contextOf(claims) match {
             case Left((err, detail)) => reject(err, detail)
-            case Right(ctx)          =>
-              ZIO.succeed(remember.foreach { case (cache, key) => cache.put(key, ctx) }) *>
-                checkDenylist(token, ctx)
+            case Right(context)          =>
+              ZIO.succeed(remember.foreach { case (cache, key) => cache.put(key, context) }) *>
+                checkDenylist(token, context)
           }
       )
 
@@ -79,31 +79,31 @@ final class AccessTokenValidator(
   // (the default does) so tokens cannot dodge the denylist by omitting it.
   private def checkDenylist(
       token: String,
-      ctx: AuthContext
+      context: AuthContext
   ): UIO[Either[AuthError, AuthContext]] =
-    revocationOf(ctx).foldZIO(
+    revocationOf(context).foldZIO(
       e =>
         reject(AuthError.ValidationUnavailable, s"revocation store unavailable: ${e.getMessage}"),
       {
         case Some(detail) => reject(AuthError.InvalidToken.Revoked, detail)
-        case None         => checkIntrospection(token, ctx)
+        case None         => checkIntrospection(token, context)
       }
     )
 
   // Why the token is revoked, if it is: by its own `jti`, or because it was
   // issued before a cut-off for its subject.
-  private def revocationOf(ctx: AuthContext): Task[Option[String]] = {
+  private def revocationOf(context: AuthContext): Task[Option[String]] = {
     val byTokenId = ZIO
-      .foreach(Option(ctx.claims.getJWTID))(jti =>
+      .foreach(Option(context.claims.getJWTID))(jti =>
         denylist.isRevoked(jti).map(Option.when(_)(s"jti $jti is denylisted"))
       )
       .map(_.flatten)
     val bySubject = ZIO
-      .foreach(denylist.subjects)(_.revokedBefore(ctx.subject.value))
+      .foreach(denylist.subjects)(_.revokedBefore(context.subject.value))
       .map(
         _.flatten
-          .filter(SubjectCutoff.covers(_, ctx.issuedAt))
-          .map(before => s"tokens of subject ${ctx.subject} issued before $before are revoked")
+          .filter(SubjectCutoff.covers(_, context.issuedAt))
+          .map(before => s"tokens of subject ${context.subject} issued before $before are revoked")
       )
     byTokenId.zipWith(bySubject)(_.orElse(_))
   }
@@ -111,13 +111,13 @@ final class AccessTokenValidator(
   // Last, because it is the only step that can cost a network call.
   private def checkIntrospection(
       token: String,
-      ctx: AuthContext
+      context: AuthContext
   ): UIO[Either[AuthError, AuthContext]] =
     introspection match {
-      case None      => accept(ctx)
+      case None      => accept(context)
       case Some(ask) =>
         telemetry.introspection(ask.check(token)).flatMap {
-          case IntrospectionResult.Active   => accept(ctx)
+          case IntrospectionResult.Active   => accept(context)
           case IntrospectionResult.Inactive =>
             reject(AuthError.InvalidToken.Revoked, "introspection reports token inactive")
           case IntrospectionResult.Unavailable =>
@@ -125,8 +125,8 @@ final class AccessTokenValidator(
         }
     }
 
-  private def accept(ctx: AuthContext): UIO[Either[AuthError, AuthContext]] =
-    events.succeeded(ctx).as(Right(ctx))
+  private def accept(context: AuthContext): UIO[Either[AuthError, AuthContext]] =
+    events.succeeded(context).as(Right(context))
 
   private def reject(error: AuthError, detail: String): UIO[Either[AuthError, AuthContext]] =
     events.failed(error, Option(detail).getOrElse("")).as(Left(error))

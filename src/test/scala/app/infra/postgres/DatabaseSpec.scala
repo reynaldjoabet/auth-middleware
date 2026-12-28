@@ -26,7 +26,7 @@ class DatabaseSpec extends CatsEffectSuite {
 
   override def munitIgnore: Boolean = port.isEmpty
 
-  private val db = DbConfig(
+  private val config = DbConfig(
     host = env("HOST", "127.0.0.1"),
     port = port.getOrElse(5432).refineUnsafe[Interval.Closed[1, 65535]],
     name = env("DB", "auth"),
@@ -40,16 +40,16 @@ class DatabaseSpec extends CatsEffectSuite {
     baselineOnMigrate = false
   )
 
-  private def execute(ds: HikariDataSource, statement: String): IO[Unit] =
+  private def execute(dataSource: HikariDataSource, statement: String): IO[Unit] =
     IO.blocking {
-      Using.resource(ds.getConnection)(c =>
+      Using.resource(dataSource.getConnection)(c =>
         Using.resource(c.createStatement())(_.execute(statement))
       )
     }.void
 
-  private def queryString(ds: HikariDataSource, query: String): IO[String] =
+  private def queryString(dataSource: HikariDataSource, query: String): IO[String] =
     IO.blocking {
-      Using.resource(ds.getConnection) { c =>
+      Using.resource(dataSource.getConnection) { c =>
         Using.resource(c.createStatement().executeQuery(query)) { rows =>
           assert(rows.next(), query)
           rows.getString(1)
@@ -59,20 +59,20 @@ class DatabaseSpec extends CatsEffectSuite {
 
   private val emptyDatabase: Resource[IO, HikariDataSource] =
     for {
-      admin <- Database.pool[IO](db)
+      admin <- Database.pool[IO](config)
       name   = s"spec_${UUID.randomUUID().toString.replace("-", "")}"
       _     <- Resource.make(execute(admin, s"CREATE DATABASE $name"))(_ =>
              execute(admin, s"DROP DATABASE $name WITH (FORCE)")
            )
-      ds <- Database.pool[IO](db.copy(name = name))
-    } yield ds
+      dataSource <- Database.pool[IO](config.copy(name = name))
+    } yield dataSource
 
   test("an unmigrated schema is refused, naming the missing migrations, and left untouched") {
-    emptyDatabase.use { ds =>
+    emptyDatabase.use { dataSource =>
       for {
-        refused <- interceptIO[Database.SchemaBehind](Database.verifyMigrated[IO](ds))
+        refused <- interceptIO[Database.SchemaBehind](Database.verifyMigrated[IO](dataSource))
         tables  <- queryString(
-                    ds,
+                    dataSource,
                     "SELECT count(*) FROM pg_tables WHERE schemaname IN ('auth', 'public')"
                   )
       } yield {
@@ -83,10 +83,10 @@ class DatabaseSpec extends CatsEffectSuite {
   }
 
   test("a migrated schema passes; one missing its latest migration is refused") {
-    emptyDatabase.use { ds =>
-      Database.migrate[IO](ds) *> Database.verifyMigrated[IO](ds) *>
-        execute(ds, "DELETE FROM public.flyway_schema_history WHERE version = '3'") *>
-        interceptIO[Database.SchemaBehind](Database.verifyMigrated[IO](ds)).map { refused =>
+    emptyDatabase.use { dataSource =>
+      Database.migrate[IO](dataSource) *> Database.verifyMigrated[IO](dataSource) *>
+        execute(dataSource, "DELETE FROM public.flyway_schema_history WHERE version = '3'") *>
+        interceptIO[Database.SchemaBehind](Database.verifyMigrated[IO](dataSource)).map { refused =>
           assert(refused.getMessage.contains("V3__"), refused.getMessage)
           assert(!refused.getMessage.contains("V2__"), refused.getMessage)
         }
@@ -94,19 +94,19 @@ class DatabaseSpec extends CatsEffectSuite {
   }
 
   test("a schema newer than this build passes, so a rollback can start") {
-    emptyDatabase.use { ds =>
-      Database.migrate[IO](ds) *>
+    emptyDatabase.use { dataSource =>
+      Database.migrate[IO](dataSource) *>
         execute(
-          ds,
+          dataSource,
           """INSERT INTO public.flyway_schema_history
                (installed_rank, version, description, type, script, installed_by, execution_time, success)
              VALUES (999, '999', 'from the future', 'SQL', 'V999__from_the_future.sql', 'spec', 1, true)"""
-        ) *> Database.verifyMigrated[IO](ds)
+        ) *> Database.verifyMigrated[IO](dataSource)
     }
   }
 
   test("a statement gives up waiting for a lock") {
-    Database.pool[IO](db).use(queryString(_, "SHOW lock_timeout")).assertEquals("5s")
+    Database.pool[IO](config).use(queryString(_, "SHOW lock_timeout")).assertEquals("5s")
   }
 
 }

@@ -182,11 +182,11 @@ final class DpopProofs(config: DpopConfig) {
     }
   }
 
-  private def malformed(e: ParseException): Left[(AuthError, String), Nothing] =
-    Left((AuthError.InvalidDpopProof.Malformed, Option(e.getMessage).getOrElse("parse error")))
+  private def malformed(error: ParseException): Left[(AuthError, String), Nothing] =
+    Left((AuthError.InvalidDpopProof.Malformed, Option(error.getMessage).getOrElse("parse error")))
 
-  private def rejected(e: Exception, default: String): Left[(AuthError, String), Nothing] =
-    Left((AuthError.InvalidDpopProof.Rejected, Option(e.getMessage).getOrElse(default)))
+  private def rejected(error: Exception, default: String): Left[(AuthError, String), Nothing] =
+    Left((AuthError.InvalidDpopProof.Rejected, Option(error.getMessage).getOrElse(default)))
 
 }
 

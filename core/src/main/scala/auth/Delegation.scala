@@ -196,10 +196,10 @@ final case class AuthorizationDetailRequirement(
       identifier.forall(id => detail.identifier.contains(id))
 
   /**
-    * The first entry of `ctx` that meets this requirement: the one a handler should enforce its
+    * The first entry of `context` that meets this requirement: the one a handler should enforce its
     * API-specific fields (an amount, an account) against.
     */
-  def firstMatch(ctx: AuthContext): Option[AuthorizationDetail] =
-    ctx.authorizationDetails.find(isMetBy)
+  def firstMatch(context: AuthContext): Option[AuthorizationDetail] =
+    context.authorizationDetails.find(isMetBy)
 
 }

@@ -43,7 +43,7 @@ class MtlsSpec extends CatsEffectSuite {
     )
 
   private val routes: AuthedRoutes[AuthContext, IO] = AuthedRoutes.of {
-    case GET -> Root / "accounts" as ctx => Ok(ctx.subject.value: String)
+    case GET -> Root / "accounts" as context => Ok(context.subject.value: String)
   }
 
   private def app(
@@ -93,18 +93,18 @@ class MtlsSpec extends CatsEffectSuite {
     "accepts a certificate-bound token when the matching certificate is presented"
   ) {
     val token = sign(mtlsBoundClaims(x5tS256))
-    app().run(request(token, Some(clientCertPem))).flatMap { resp =>
-      assertEquals(resp.status, Status.Ok)
-      resp.as[String].assertEquals("user-123")
+    app().run(request(token, Some(clientCertPem))).flatMap { response =>
+      assertEquals(response.status, Status.Ok)
+      response.as[String].assertEquals("user-123")
     }
   }
 
   test("rejects a certificate-bound token when no certificate is presented") {
     val token = sign(mtlsBoundClaims(x5tS256))
-    app().run(request(token, None)).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app().run(request(token, None)).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("""error="invalid_token""""), challenge)
     }
   }
@@ -113,8 +113,8 @@ class MtlsSpec extends CatsEffectSuite {
     "rejects a certificate-bound token presented with a different certificate"
   ) {
     val token = sign(mtlsBoundClaims(x5tS256))
-    app().run(request(token, Some(otherCertPem))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app().run(request(token, Some(otherCertPem))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
     }
   }
 
@@ -127,8 +127,8 @@ class MtlsSpec extends CatsEffectSuite {
         .apply(routes)
         .orNotFound
     val token = sign(mtlsBoundClaims(x5tS256))
-    noMtlsApp.run(request(token, Some(clientCertPem))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    noMtlsApp.run(request(token, Some(clientCertPem))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
     }
   }
 
@@ -157,15 +157,15 @@ class MtlsSpec extends CatsEffectSuite {
     val token = sign(mtlsBoundClaims(x5tS256))
     val req   = request(token, None)
       .putHeaders(Header.Raw(ci"X-Forwarded-Client-Cert", "not-a-certificate"))
-    app().run(req).map(resp => assertEquals(resp.status, Status.Unauthorized))
+    app().run(req).map(response => assertEquals(response.status, Status.Unauthorized))
   }
 
   test("Required policy is satisfied by an mTLS-bound token") {
     val token = sign(mtlsBoundClaims(x5tS256))
     app(SenderConstraintPolicy.Required)
       .run(request(token, Some(clientCertPem)))
-      .map { resp =>
-        assertEquals(resp.status, Status.Ok)
+      .map { response =>
+        assertEquals(response.status, Status.Ok)
       }
   }
 
@@ -195,9 +195,9 @@ class MtlsSpec extends CatsEffectSuite {
         org.http4s.server.ServerRequestKeys.SecureSession,
         Option(session)
       )
-    tlsApp.run(req).flatMap { resp =>
-      assertEquals(resp.status, Status.Ok)
-      resp.as[String].assertEquals("user-123")
+    tlsApp.run(req).flatMap { response =>
+      assertEquals(response.status, Status.Ok)
+      response.as[String].assertEquals("user-123")
     }
   }
 
@@ -207,7 +207,7 @@ class MtlsSpec extends CatsEffectSuite {
     request(sign(mtlsBoundClaims(x5tS256)), Some(clientCertPem), peer)
 
   private def status(req: Request[IO]): IO[Status] =
-    app().run(req).map((r: Response[IO]) => r.status)
+    app().run(req).map((response: Response[IO]) => response.status)
 
   test("the forwarded certificate is honoured from a trusted proxy, IPv4 or IPv6") {
     List(Some("10.1.2.3"), Some("fd00::1"), Some("::ffff:10.1.2.3"))

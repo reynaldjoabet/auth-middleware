@@ -32,7 +32,7 @@ class PostgresStoresSpec extends CatsEffectSuite {
 
   override def munitIgnore: Boolean = port.isEmpty
 
-  private val db = DbConfig(
+  private val config = DbConfig(
     host = env("HOST", "127.0.0.1"),
     port = port.getOrElse(5432).refineUnsafe[Interval.Closed[1, 65535]],
     name = env("DB", "auth"),
@@ -57,7 +57,7 @@ class PostgresStoresSpec extends CatsEffectSuite {
 
   private def poolOf(sessions: Int, timeout: FiniteDuration): Resource[IO, SessionPool[IO]] =
     SessionPool.resource[IO](
-      PostgresStores.session[IO](db, settings.copy(commandTimeout = timeout)),
+      PostgresStores.session[IO](config, settings.copy(commandTimeout = timeout)),
       sessions,
       timeout
     )
@@ -71,7 +71,7 @@ class PostgresStoresSpec extends CatsEffectSuite {
   private val fixture = ResourceSuiteLocalFixture(
     "stores",
     for {
-      _        <- Database.pool[IO](db).evalTap(Database.migrate[IO](_))
+      _        <- Database.pool[IO](config).evalTap(Database.migrate[IO](_))
       pool     <- poolOf(settings.sessions, settings.commandTimeout)
       stores   <- Stores.resource[IO](pool, settings)
       unpadded <- Stores.resource[IO](pool, settings, retentionMargin = Duration.Zero)
@@ -204,12 +204,12 @@ class PostgresStoresSpec extends CatsEffectSuite {
 
   test("two nodes consuming the same nonces, in opposite orders, each nonce won once") {
     val nodes = Stores.resource[IO](fixture().pool, settings)
-    (nodes, nodes).tupled.use { (a, b) =>
+    (nodes, nodes).tupled.use { (firstNode, secondNode) =>
       for {
-        minted <- List.fill(200)(()).parTraverse(_ => a.nonces(1.minute).mint.map(_.value))
+        minted <- List.fill(200)(()).parTraverse(_ => firstNode.nonces(1.minute).mint.map(_.value))
         wins   <- (
-                  minted.parTraverse(a.nonces(1.minute).consume),
-                  minted.reverse.parTraverse(b.nonces(1.minute).consume)
+                  minted.parTraverse(firstNode.nonces(1.minute).consume),
+                  minted.reverse.parTraverse(secondNode.nonces(1.minute).consume)
                 ).parTupled
       } yield {
         val (first, second) = (wins._1, wins._2.reverse)

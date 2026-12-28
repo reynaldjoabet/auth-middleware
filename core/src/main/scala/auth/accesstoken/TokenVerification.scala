@@ -133,9 +133,9 @@ object TokenVerification {
       config: AccessTokenConfig,
       keySource: JWKSource[SecurityContext]
   ): DefaultJWTProcessor[SecurityContext] = {
-    val p = new DefaultJWTProcessor[SecurityContext]()
-    p.setJWSTypeVerifier(typeVerifier(config.acceptedTokenTypes))
-    p.setJWSKeySelector(
+    val processor = new DefaultJWTProcessor[SecurityContext]()
+    processor.setJWSTypeVerifier(typeVerifier(config.acceptedTokenTypes))
+    processor.setJWSKeySelector(
       new JWSVerificationKeySelector[SecurityContext](config.allowedAlgorithms.asJava, keySource)
     )
     // DefaultJWTClaimsVerifier checks exp / nbf (with clock-skew tolerance) and
@@ -147,8 +147,8 @@ object TokenVerification {
       null
     )
     claimsVerifier.setMaxClockSkew(config.clockSkew.toSeconds.toInt)
-    p.setJWTClaimsSetVerifier(claimsVerifier)
-    p
+    processor.setJWTClaimsSetVerifier(claimsVerifier)
+    processor
   }
 
   /**
@@ -162,8 +162,8 @@ object TokenVerification {
     * The client-facing error for a verification failure, with internal detail for logs, or `None`
     * when the throwable is not a verification outcome (a bug, to be propagated).
     */
-  def failureOf(e: Throwable): Option[(AuthError, String)] =
-    e match {
+  def failureOf(error: Throwable): Option[(AuthError, String)] =
+    error match {
       case e: ParseException     => Some((AuthError.InvalidToken.Malformed, e.getMessage))
       case e: BadJOSEException   => Some((AuthError.InvalidToken.Rejected, e.getMessage))
       case e: KeySourceException => Some((AuthError.ValidationUnavailable, e.getMessage))
@@ -188,19 +188,19 @@ object TokenVerification {
       stats
         .fold(sized)(s => sized.recordStats(() => s))
         .expireAfter(new Expiry[String, AuthContext] {
-          def expireAfterCreate(key: String, ctx: AuthContext, now: Long): Long = {
-            val remainingMillis = ctx.expiresAt.toEpochMilli - System.currentTimeMillis()
+          def expireAfterCreate(key: String, context: AuthContext, now: Long): Long = {
+            val remainingMillis = context.expiresAt.toEpochMilli - System.currentTimeMillis()
             math.max(0L, math.min(maxTtlNanos, remainingMillis * 1_000_000L))
           }
           def expireAfterUpdate(
               key: String,
-              ctx: AuthContext,
+              context: AuthContext,
               now: Long,
               currentDuration: Long
           ): Long = currentDuration
           def expireAfterRead(
               key: String,
-              ctx: AuthContext,
+              context: AuthContext,
               now: Long,
               currentDuration: Long
           ): Long = currentDuration

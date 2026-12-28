@@ -11,13 +11,13 @@ class TokenDenylistSpec extends CatsEffectSuite {
   test("none never reports a token as revoked") {
     val denylist = TokenDenylist.none[IO]
     for {
-      a <- denylist.isRevoked("jti-abc")
-      b <- denylist.isRevoked("")
-      c <- denylist.isRevoked("some-other-jti")
+      known     <- denylist.isRevoked("jti-abc")
+      empty     <- denylist.isRevoked("")
+      unrelated <- denylist.isRevoked("some-other-jti")
     } yield {
-      assertEquals(a, false)
-      assertEquals(b, false)
-      assertEquals(c, false)
+      assertEquals(known, false)
+      assertEquals(empty, false)
+      assertEquals(unrelated, false)
     }
   }
 }

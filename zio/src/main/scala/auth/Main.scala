@@ -47,13 +47,13 @@ object Main extends ZIOAppDefault {
 
   def run: ZIO[Any, Throwable, Unit] =
     ZIO
-      .serviceWithZIO[ServiceConfig] { cfg =>
+      .serviceWithZIO[ServiceConfig] { config =>
         ZIO.succeed {
-          Logging.configure(cfg.logLevel)
+          Logging.configure(config.logLevel)
           shutdownLimit.set(
-            Duration.fromScala(cfg.http.drainDelay + cfg.http.shutdownTimeout) + CleanupTime
+            Duration.fromScala(config.http.drainDelay + config.http.shutdownTimeout) + CleanupTime
           )
-        } *> ZIO.scoped(serve(cfg))
+        } *> ZIO.scoped(serve(config))
       }
       .provide(ServiceConfig.layer)
 
@@ -79,7 +79,7 @@ object Main extends ZIOAppDefault {
       telemetry.jwksOutageListener
     )
 
-  private def serve(cfg: ServiceConfig): ZIO[Scope, Throwable, Unit] =
+  private def serve(serviceConfig: ServiceConfig): ZIO[Scope, Throwable, Unit] =
     for {
       otel      <- telemetryLayer.build
       tracing    = otel.get[Tracing]
@@ -90,11 +90,11 @@ object Main extends ZIOAppDefault {
                   "http.server.shed",
                   description = Some("Requests rejected 503 by load shedding")
                 )
-      stores <- SharedStores.scoped(cfg)
-      feed   <- ZIO.when(cfg.revocation.kafka.enabled)(
-                KafkaInvalidations.scoped(cfg.revocation.kafka)
+      stores <- SharedStores.scoped(serviceConfig)
+      feed   <- ZIO.when(serviceConfig.revocation.kafka.enabled)(
+                KafkaInvalidations.scoped(serviceConfig.revocation.kafka)
               )
-      tokens     = cfg.auth.toAccessTokenConfig
+      tokens     = serviceConfig.auth.toAccessTokenConfig
       keySource <- ZIO.acquireRelease(ZIO.attempt(keySourceFor(tokens, telemetry))) {
                      case closeable: java.io.Closeable =>
                        ZIO.attemptBlocking(closeable.close()).orDie
@@ -114,11 +114,11 @@ object Main extends ZIOAppDefault {
                    else store
                  }
       events       = new AuthEvents(telemetry)
-      dpop        <- dpopVerifier(cfg, stores, events)
-      certificates = cfg.auth.mtlsForwardedCertHeader.map(
-                       ClientCertificates.fromForwardedHeader(cfg.auth.mtlsTrustedProxies, _)
+      dpop        <- dpopVerifier(serviceConfig, stores, events)
+      certificates = serviceConfig.auth.mtlsForwardedCertHeader.map(
+                       ClientCertificates.fromForwardedHeader(serviceConfig.auth.mtlsTrustedProxies, _)
                      )
-      introspection <- tokenIntrospection(cfg.auth, keySource)
+      introspection <- tokenIntrospection(serviceConfig.auth, keySource)
       validator      = new AccessTokenValidator(
                     tokens,
                     keySource,
@@ -135,17 +135,17 @@ object Main extends ZIOAppDefault {
                        )
       config =
         Server.Config.default
-          .binding(cfg.http.host, cfg.http.port)
-          .idleTimeout(Duration.fromScala(cfg.http.idleTimeout))
-          .gracefulShutdownTimeout(Duration.fromScala(cfg.http.shutdownTimeout))
+          .binding(serviceConfig.http.host, serviceConfig.http.port)
+          .idleTimeout(Duration.fromScala(serviceConfig.http.idleTimeout))
+          .gracefulShutdownTimeout(Duration.fromScala(serviceConfig.http.shutdownTimeout))
           .avoidContextSwitching(sys.props.get("auth.zio.avoidContextSwitching").contains("true"))
       _ <- ZIO.logInfo("ZIO server starting") @@
-             LogContext.kv("host" -> cfg.http.host, "port" -> cfg.http.port)
+             LogContext.details("host" -> serviceConfig.http.host, "port" -> serviceConfig.http.port)
       _ <- ReadinessDrain
-             .serve(Duration.fromScala(cfg.http.drainDelay))(draining =>
+             .serve(Duration.fromScala(serviceConfig.http.drainDelay))(draining =>
                HttpApi.routes(
                  authentication,
-                 cfg.http,
+                 serviceConfig.http,
                  isReady = feed.fold(ZIO.succeed(true))(_.ready),
                  draining = draining,
                  tracing = Some(tracing),
@@ -186,11 +186,11 @@ object Main extends ZIOAppDefault {
   // store keeps the used proofs, or it keeps single-use nonces and a proof can't
   // be repeated without one.
   private def dpopVerifier(
-      cfg: ServiceConfig,
+      config: ServiceConfig,
       stores: SharedStores,
       events: AuthEvents
   ): UIO[Option[DpopVerifier]] = {
-    val nonce       = cfg.auth.dpop.nonce
+    val nonce       = config.auth.dpop.nonce
     val sharedNonce = nonce.enabled && nonce.mode == DpopNonceMode.Redis
     val spentProofs =
       if (sharedNonce) DpopJtiStore.inMemory
@@ -207,7 +207,7 @@ object Main extends ZIOAppDefault {
             )
           )
         )
-    ZIO.when(cfg.auth.dpop.enabled)(
+    ZIO.when(config.auth.dpop.enabled)(
       spentProofs.zip(nonces).flatMap(DpopVerifier.make(DpopConfig(), _, _, events))
     )
   }

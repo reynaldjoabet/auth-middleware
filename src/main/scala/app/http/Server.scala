@@ -42,7 +42,7 @@ object Server {
     *   run for every request [[LoadShedding]] rejects; hook a counter here
     */
   def resource[F[_]: Async: Network: Tracer](
-      cfg: AppConfig,
+      config: AppConfig,
       denylist: TokenDenylist[F],
       events: AuthEvents[F],
       telemetry: AuthTelemetry[F] = AuthTelemetry.noop[F],
@@ -52,19 +52,20 @@ object Server {
       ready: Option[F[Boolean]] = None
   ): Resource[F, Http4sServer] =
     for {
-      ds <- Database.pool[F](cfg.db)
+      dataSource <- Database.pool[F](config.db)
 
       // Flipped on shutdown so /ready fails while the node still serves.
       draining <- Resource.eval(Ref.of[F, Boolean](false))
 
       // Before anything binds: a node whose schema is behind must not serve.
       _ <- Resource.eval(
-             if (cfg.db.migrateOnStart) Database.migrate[F](ds, cfg.db.baselineOnMigrate)
-             else Database.verifyMigrated[F](ds)
+             if (config.db.migrateOnStart)
+               Database.migrate[F](dataSource, config.db.baselineOnMigrate)
+             else Database.verifyMigrated[F](dataSource)
            )
 
       // RFC 7662 revocation via the AS (fail closed); owns its pooled client.
-      introspection <- cfg.auth.introspectionConfig match {
+      introspection <- config.auth.introspectionConfig match {
                          case None         => Resource.pure[F, Option[TokenIntrospection[F]]](None)
                          case Some(config) =>
                            EmberClientBuilder
@@ -79,7 +80,7 @@ object Server {
       // one wiring point.
       validator <- AccessTokenValidator
                      .default[F](
-                       cfg.auth.toAccessTokenConfig,
+                       config.auth.toAccessTokenConfig,
                        events,
                        denylist,
                        introspection,
@@ -96,9 +97,9 @@ object Server {
                               case injected @ Some(_) =>
                                 Resource.pure[F, Option[DpopNonceValidator[F]]](injected)
                               case None =>
-                                if (cfg.auth.dpop.enabled && cfg.auth.dpop.nonce.enabled)
+                                if (config.auth.dpop.enabled && config.auth.dpop.nonce.enabled)
                                   Resource.eval(
-                                    (cfg.auth.dpop.nonce.decodedKey match {
+                                    (config.auth.dpop.nonce.decodedKey match {
                                       case Some(key) => key.pure[F]
                                       case None      =>
                                         Async[F].delay(
@@ -111,8 +112,8 @@ object Server {
                                     }).flatMap(key =>
                                       DpopNonceValidator.stateless[F](
                                         key,
-                                        cfg.auth.dpop.nonce.decodedPreviousKeys,
-                                        cfg.auth.dpop.nonce.lifetime
+                                        config.auth.dpop.nonce.decodedPreviousKeys,
+                                        config.auth.dpop.nonce.lifetime
                                       )
                                     ).map(Some(_))
                                   )
@@ -120,7 +121,7 @@ object Server {
                             }
 
       dpopVerifier <-
-        if (cfg.auth.dpop.enabled)
+        if (config.auth.dpop.enabled)
           // jti single-use anchors DPoP replay defence. `None` -> per-node
           // in-memory (one node sees every request, so that suffices); a
           // multi-node deployment injects a shared store so a replayed jti is
@@ -141,27 +142,30 @@ object Server {
             validator,
             events,
             dpopVerifier = dpopVerifier,
-            clientCertificates = cfg.auth.mtlsForwardedCertHeader
+            clientCertificates = config.auth.mtlsForwardedCertHeader
               .map(header =>
-                ClientCertificates.fromForwardedHeader[F](cfg.auth.trustedProxies, CIString(header))
+                ClientCertificates
+                  .fromForwardedHeader[F](config.auth.trustedProxies, CIString(header))
               )
           )
       // Shedding is outermost so an overloaded node spends almost nothing on
       // a request it will refuse; the timeout bounds everything beneath it.
       httpApp <- Resource.eval(
                    LoadShedding.httpApp[F](
-                     cfg.http.maxInFlight,
+                     config.http.maxInFlight,
                      ServerTracing.DefaultExcludedPaths,
                      onShed.getOrElse(Async[F].unit)
                    )(
-                     Timeout.httpApp[F](cfg.http.requestTimeout)(
+                     Timeout.httpApp[F](config.http.requestTimeout)(
                        HttpApi
                          .httpApp[F](
                            draining.get.ifM(
                              false.pure[F],
                              // `ready` also gates on dependencies the pool
                              // can't see, e.g. the invalidation feed.
-                             Database.ping[F](ds).ifM(ready.getOrElse(true.pure[F]), false.pure[F])
+                             Database
+                               .ping[F](dataSource)
+                               .ifM(ready.getOrElse(true.pure[F]), false.pure[F])
                            ),
                            authMw
                          )
@@ -170,12 +174,12 @@ object Server {
                  )
       server <- EmberServerBuilder
                   .default[F]
-                  .withHost(cfg.http.host)
-                  .withPort(cfg.http.port)
+                  .withHost(config.http.host)
+                  .withPort(config.http.port)
                   .withHttpApp(httpApp)
-                  .withIdleTimeout(cfg.http.idleTimeout)
-                  .withShutdownTimeout(cfg.http.shutdownTimeout)
-                  .withMaxConnections(cfg.http.maxConnections)
+                  .withIdleTimeout(config.http.idleTimeout)
+                  .withShutdownTimeout(config.http.shutdownTimeout)
+                  .withMaxConnections(config.http.maxConnections)
                   .build
 
       // Acquired last, so released first on SIGTERM — while the server is
@@ -188,9 +192,9 @@ object Server {
              Async[F].delay(
                log.info(
                  "Shutdown requested: failing readiness, draining for {}",
-                 cfg.http.drainDelay
+                 config.http.drainDelay
                )
-             ) *> draining.set(true) *> Async[F].sleep(cfg.http.drainDelay)
+             ) *> draining.set(true) *> Async[F].sleep(config.http.drainDelay)
            )
     } yield server
 

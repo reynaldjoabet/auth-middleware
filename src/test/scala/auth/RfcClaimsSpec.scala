@@ -31,13 +31,13 @@ class RfcClaimsSpec extends CatsEffectSuite {
       .withKeySource[IO](config, keySource, AuthEvents.noop[IO], TokenDenylist.none[IO])
 
   private def token(extra: (String, AnyRef)*): JWTClaimsSet = {
-    val b = new JWTClaimsSet.Builder(claims(jti = Some(UUID.randomUUID().toString)))
+    val builder = new JWTClaimsSet.Builder(claims(jti = Some(UUID.randomUUID().toString)))
       .issueTime(new Date())
-    extra.foreach((k, v) => b.claim(k, v))
-    b.build()
+    extra.foreach((k, v) => builder.claim(k, v))
+    builder.build()
   }
 
-  private def json(s: String): AnyRef = JSONObjectUtils.parse(s"""{"v":$s}""").get("v")
+  private def json(literal: String): AnyRef = JSONObjectUtils.parse(s"""{"v":$literal}""").get("v")
 
   private def validate(
       claimsSet: JWTClaimsSet,
@@ -51,15 +51,15 @@ class RfcClaimsSpec extends CatsEffectSuite {
     val act =
       json("""{"sub":"https://service16.example","act":{"sub":"https://service77.example"}}""")
     validate(token("act" -> act)).map {
-      case Right(ctx) =>
-        assert(ctx.isDelegated)
-        assertEquals(ctx.actor.map(_.id), Some("https://service16.example"))
+      case Right(context) =>
+        assert(context.isDelegated)
+        assertEquals(context.actor.map(_.id), Some("https://service16.example"))
         assertEquals(
-          ctx.actor.toList.flatMap(_.chain).map(_.id),
+          context.actor.toList.flatMap(_.chain).map(_.id),
           List("https://service16.example", "https://service77.example")
         )
         assert(
-          ctx.toString.contains("actor=https://service16.example <- https://service77.example")
+          context.toString.contains("actor=https://service16.example <- https://service77.example")
         )
       case Left(e) => fail(s"rejected: $e")
     }
@@ -102,9 +102,9 @@ class RfcClaimsSpec extends CatsEffectSuite {
     AccessTokenAuth
       .middleware[IO](validator, AuthEvents.noop[IO])(
         AccessTokenAuth.requireAuthorizationDetail[IO](requirement)(
-          AuthedRoutes.of[AuthContext, IO] { case GET -> Root / "op" as ctx =>
+          AuthedRoutes.of[AuthContext, IO] { case GET -> Root / "op" as context =>
             // The handler enforces the API-specific fields of the matched entry.
-            Ok(requirement.firstMatch(ctx).fold("")(_.json))
+            Ok(requirement.firstMatch(context).fold("")(_.json))
           }
         )
       )
@@ -131,9 +131,9 @@ class RfcClaimsSpec extends CatsEffectSuite {
   test(
     "authorization_details: a matching entry lets the request through, its fields reach the handler"
   ) {
-    call(initiate, s"[$payment]").flatMap { r =>
-      assertEquals(r.status, Status.Ok)
-      r.as[String].map(body => assert(body.contains("\"amount\":\"123.50\""), body))
+    call(initiate, s"[$payment]").flatMap { response =>
+      assertEquals(response.status, Status.Ok)
+      response.as[String].map(body => assert(body.contains("\"amount\":\"123.50\""), body))
     }
   }
 
@@ -143,9 +143,9 @@ class RfcClaimsSpec extends CatsEffectSuite {
       initiate.copy(actions = Set("cancel")),
       initiate.copy(`type` = "account_information")
     ).traverse(req => call(req, s"[$payment]"))
-      .map(_.foreach { r =>
-        assertEquals(r.status, Status.Forbidden)
-        val challenge = r.headers.get(CIString("WWW-Authenticate")).fold("")(_.head.value)
+      .map(_.foreach { response =>
+        assertEquals(response.status, Status.Forbidden)
+        val challenge = response.headers.get(CIString("WWW-Authenticate")).fold("")(_.head.value)
         assert(challenge.contains("insufficient_scope"), challenge)
         assert(!challenge.contains("scope=\""), "no scope a client could ask for instead")
       })

@@ -52,13 +52,13 @@ class InvalidationStoreSpec extends CatsEffectSuite {
 
   test("a revoked jti is revoked; others are not") {
     for {
-      store <- fresh()
-      _     <- store.apply(TokenInvalidation.Token("a", Instant.now().plusSeconds(60)))
-      a     <- store.isRevoked("a")
-      b     <- store.isRevoked("b")
+      store   <- fresh()
+      _       <- store.apply(TokenInvalidation.Token("a", Instant.now().plusSeconds(60)))
+      revoked <- store.isRevoked("a")
+      other   <- store.isRevoked("b")
     } yield {
-      assert(a)
-      assert(!b)
+      assert(revoked)
+      assert(!other)
     }
   }
 

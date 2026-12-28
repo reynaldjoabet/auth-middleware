@@ -35,12 +35,12 @@ class DpopProofValidatorSpec extends CatsEffectSuite {
       htuClaim: Option[String] = Some(htu),
       jti: Option[String] = Some(UUID.randomUUID().toString)
   ): JWTClaimsSet = {
-    val b = new JWTClaimsSet.Builder().issueTime(new Date())
-    jti.foreach(b.jwtID)
-    ath.foreach(b.claim("ath", _))
-    htm.foreach(b.claim("htm", _))
-    htuClaim.foreach(b.claim("htu", _))
-    b.build()
+    val builder = new JWTClaimsSet.Builder().issueTime(new Date())
+    jti.foreach(builder.jwtID)
+    ath.foreach(builder.claim("ath", _))
+    htm.foreach(builder.claim("htm", _))
+    htuClaim.foreach(builder.claim("htu", _))
+    builder.build()
   }
 
   /**
@@ -52,8 +52,8 @@ class DpopProofValidatorSpec extends CatsEffectSuite {
   ): String = {
     val base = new JWSHeader.Builder(JWSAlgorithm.ES256)
       .`type`(new JOSEObjectType("dpop+jwt"))
-    val hb  = if (includeJwk) base.jwk(dpopKey.toPublicJWK) else base
-    val jwt = new SignedJWT(hb.build(), claimsSet)
+    val header = if (includeJwk) base.jwk(dpopKey.toPublicJWK) else base
+    val jwt    = new SignedJWT(header.build(), claimsSet)
     jwt.sign(new ECDSASigner(dpopKey))
     jwt.serialize()
   }

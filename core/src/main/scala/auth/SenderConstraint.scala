@@ -36,11 +36,11 @@ object SenderConstraint {
     * it in one exhaustive match leaves no combination without a decision.
     */
   def of(
-      ctx: AuthContext,
+      context: AuthContext,
       scheme: CredentialExtraction.Scheme,
       policy: SenderConstraintPolicy
   ): SenderConstraint =
-    (ctx.confirmation, scheme) match {
+    (context.confirmation, scheme) match {
       case (Some(ConfirmationClaim.DPoP(jkt)), CredentialExtraction.Scheme.Dpop) => Proof(jkt)
       case (Some(ConfirmationClaim.DPoP(_)), CredentialExtraction.Scheme.Bearer) =>
         Refused(AuthError.InvalidToken.DpopBindingRequired, "DPoP-bound token presented as Bearer")

@@ -124,7 +124,7 @@ object AuthContext {
     * an authorization-server-specific signal (e.g. requiring `auth_time`/`acr`, or a user-only
     * scope) if your AS sets `sub = client_id` on user tokens.
     */
-  val userPresent: AuthContext => Boolean = ctx =>
-    !ctx.clientId.exists(c => (c.value: String) == (ctx.subject.value: String))
+  val userPresent: AuthContext => Boolean = context =>
+    !context.clientId.exists(c => (c.value: String) == (context.subject.value: String))
 
 }

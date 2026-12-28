@@ -44,7 +44,7 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
     ).middleware(
       Routes(
         Method.GET / "me" -> handler((_: Request) =>
-          withContext((ctx: AuthContext) => Response.text(s"sub=${ctx.subject}"))
+          withContext((context: AuthContext) => Response.text(s"sub=${context.subject}"))
         )
       )
     )

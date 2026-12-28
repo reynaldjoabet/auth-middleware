@@ -17,7 +17,7 @@ object AuthEventsSpec extends ZIOSpecDefault {
     test("a rejection has a constant message, and its details and the caller's as annotations") {
       lines(
         new AuthEvents().failed(AuthError.InvalidToken.Revoked, "jti 1 is denylisted") @@
-          LogContext.kv("requestId" -> "r-1")
+          LogContext.details("requestId" -> "r-1")
       ).map(logged =>
         assertTrue(
           logged.map(_.message()) == Chunk("Authentication rejected"),

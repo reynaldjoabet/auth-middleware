@@ -16,7 +16,7 @@ class AuthEventsSpec extends CatsEffectSuite {
       challenged: Ref[IO, Int]
   ): AuthEvents[IO] =
     new AuthEvents[IO] {
-      def authSucceeded(ctx: AuthContext): IO[Unit]                      = IO.unit
+      def authSucceeded(context: AuthContext): IO[Unit]                  = IO.unit
       def authFailed(error: AuthError, internalDetail: String): IO[Unit] =
         failed.update(_ + 1)
       override def challengeIssued(

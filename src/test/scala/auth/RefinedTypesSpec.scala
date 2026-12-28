@@ -10,15 +10,15 @@ import munit.FunSuite
   */
 class RefinedTypesSpec extends FunSuite {
 
-  private def accepts(rt: String => Option[Any], name: String)(
-      vs: String*
+  private def accepts(parse: String => Option[Any], name: String)(
+      values: String*
   ): Unit =
-    vs.foreach(v => assert(rt(v).isDefined, s"$name should ACCEPT: [$v]"))
+    values.foreach(v => assert(parse(v).isDefined, s"$name should ACCEPT: [$v]"))
 
-  private def rejects(rt: String => Option[Any], name: String)(
-      vs: String*
+  private def rejects(parse: String => Option[Any], name: String)(
+      values: String*
   ): Unit =
-    vs.foreach(v => assert(rt(v).isEmpty, s"$name should REJECT: [$v]"))
+    values.foreach(v => assert(parse(v).isEmpty, s"$name should REJECT: [$v]"))
 
   private val b64 = "A" * 43 // 43-char base64url = a SHA-256 thumbprint
 

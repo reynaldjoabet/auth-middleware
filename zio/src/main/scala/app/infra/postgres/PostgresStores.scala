@@ -38,12 +38,12 @@ object PostgresStores {
     * tables exist and never creates them: the deployment runs the migrations.
     */
   def scoped(
-      db: DbSettings,
+      database: DbSettings,
       settings: PostgresStoreSettings
   ): ZIO[Scope, Throwable, SharedStores] =
     for {
       pool <- PostgresPool.scoped(
-                db,
+                database,
                 "auth-stores",
                 settings.sessions,
                 settings.commandTimeout,
@@ -57,7 +57,7 @@ object PostgresStores {
       _ <- requireTables(pool)
       // A connection and a deadline of its own: under load the requests keep
       // every connection of the other pool busy.
-      sweeping <- PostgresPool.scoped(db, "auth-sweeper", size = 1, SweepTimeout)
+      sweeping <- PostgresPool.scoped(database, "auth-sweeper", size = 1, SweepTimeout)
       _        <- sweep(sweeping, settings.sweepBatch)
              .repeat(Schedule.spaced(ZDuration.fromScala(settings.sweepInterval)))
              .forkScoped
@@ -153,7 +153,7 @@ object PostgresStores {
         .repeatWhile(_ >= batch)
         .catchAllCause(cause =>
           ZIO.logWarningCause("Expired rows not deleted, trying again next round", cause) @@
-            LogContext.kv("table" -> expiring.table)
+            LogContext.details("table" -> expiring.table)
         )
     )
 

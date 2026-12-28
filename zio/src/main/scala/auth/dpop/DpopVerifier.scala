@@ -100,8 +100,8 @@ final class DpopVerifier(
   private def decided[A](step: => Either[(AuthError, String), A]): IO[AuthError, A] =
     ZIO.suspendSucceed(step.fold(refuse(_, _), ZIO.succeed(_)))
 
-  private def unavailable(store: String, e: Throwable): IO[AuthError, Nothing] =
-    refuse(AuthError.ValidationUnavailable, s"$store unavailable: ${e.getMessage}")
+  private def unavailable(store: String, error: Throwable): IO[AuthError, Nothing] =
+    refuse(AuthError.ValidationUnavailable, s"$store unavailable: ${error.getMessage}")
 
   private def refuse(error: AuthError, detail: String): IO[AuthError, Nothing] =
     events.failed(error, detail) *> ZIO.fail(error)

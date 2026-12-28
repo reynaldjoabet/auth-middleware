@@ -123,26 +123,26 @@ object Conformance {
   /**
     * The protected route every runner mounts at `/me` answers with this body.
     */
-  def body(ctx: AuthContext): String = s"sub=${ctx.subject}"
+  def body(context: AuthContext): String = s"sub=${context.subject}"
 
-  def expected(c: Case): Seen =
-    c.expected match {
-      case Right(subject) => Seen(200, Map.empty, s"sub=$subject", nonceIssued(c))
+  def expected(testCase: Case): Seen =
+    testCase.expected match {
+      case Right(subject) => Seen(200, Map.empty, s"sub=$subject", nonceIssued(testCase))
       case Left(error)    =>
         val challenge =
-          AuthChallenge.of(error, Realm, dpopAlgs = Option.when(c.setup.dpop)("ES256 PS256"))
+          AuthChallenge.of(error, Realm, dpopAlgs = Option.when(testCase.setup.dpop)("ES256 PS256"))
         Seen(
           challenge.status,
           challenge.headers.filter { case (name, _) => Compared.contains(name) }.toMap,
           challenge.jsonBody.getOrElse(""),
-          nonceIssued(c)
+          nonceIssued(testCase)
         )
     }
 
   // RFC 9449 §8.2: with nonces on, an answer to a DPoP request carries a new one,
   // whatever the answer is, unless the client should keep the one it presented.
-  private def nonceIssued(c: Case): Boolean =
-    c.setup.nonces && !c.keepsNonce && c.authorization.exists(_.toLowerCase.startsWith("dpop "))
+  private def nonceIssued(testCase: Case): Boolean =
+    testCase.setup.nonces && !testCase.keepsNonce && testCase.authorization.exists(_.toLowerCase.startsWith("dpop "))
 
   lazy val cases: List[Case] = bearerCases ++ proofCases ++ nonceCases ++ certificateCases
 

@@ -8,7 +8,7 @@ import zio.ZIOAspect
   */
 object LogContext {
 
-  def kv(pairs: (String, Any)*): ZIOAspect[Nothing, Any, Nothing, Any, Nothing, Any] =
+  def details(pairs: (String, Any)*): ZIOAspect[Nothing, Any, Nothing, Any, Nothing, Any] =
     ZIOAspect.annotated(pairs.map((key, value) => key -> value.toString)*)
 
 }

@@ -55,18 +55,18 @@ object AuditAuthEvents {
   ): AuthEvents[F] =
     new AuthEvents[F] {
 
-      def authSucceeded(ctx: AuthContext): F[Unit] =
+      def authSucceeded(context: AuthContext): F[Unit] =
         Sync[F].realTimeInstant.flatMap { now =>
           audit.record(
             AuditRecord(
               at = now,
               decision = "granted",
-              subject = Some(ctx.subject.value: String),
-              clientId = ctx.clientId.map(c => c.value: String),
-              tokenId = ctx.tokenId.map(t => t.value: String)
+              subject = Some(context.subject.value: String),
+              clientId = context.clientId.map(c => c.value: String),
+              tokenId = context.tokenId.map(t => t.value: String)
             )
           )
-        } *> underlying.authSucceeded(ctx)
+        } *> underlying.authSucceeded(context)
 
       def authFailed(error: AuthError, internalDetail: String): F[Unit] =
         Sync[F].realTimeInstant.flatMap { now =>

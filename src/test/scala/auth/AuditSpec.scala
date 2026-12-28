@@ -23,10 +23,10 @@ class AuditSpec extends CatsEffectSuite {
       pair        <- Audit.inMemory[IO]
       (sink, read) = pair
       events       = AuditAuthEvents[IO](sink, AuthEvents.noop[IO])
-      ctx         <- validator
-               .validate(sign(claims()))
-               .map(_.fold(e => fail(s"setup: $e"), identity))
-      _       <- events.authSucceeded(ctx)
+      context     <- validator
+                   .validate(sign(claims()))
+                   .map(_.fold(e => fail(s"setup: $e"), identity))
+      _       <- events.authSucceeded(context)
       _       <- events.authFailed(AuthError.InvalidToken.Rejected, "detail")
       records <- read
     } yield {

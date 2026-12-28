@@ -88,13 +88,13 @@ class KafkaInvalidationsSpec extends CatsEffectSuite {
         KafkaInvalidations.resource[IO](settings(topic)),
         KafkaInvalidations.resource[IO](settings(topic))
       ).tupled
-      nodes.use { (a, b) =>
+      nodes.use { (first, second) =>
         val jtis = List.fill(30)(UUID.randomUUID().toString)
         for {
-          _ <- awaitReady(a) *> awaitReady(b)
+          _ <- awaitReady(first) *> awaitReady(second)
           _ <- jtis.traverse_(jti => publish.publish(TokenInvalidation.Token(jti, later)))
-          _ <- eventually(jtis.traverse(a.isRevoked).map(_.forall(identity)), "all on node a")
-          _ <- eventually(jtis.traverse(b.isRevoked).map(_.forall(identity)), "all on node b")
+          _ <- eventually(jtis.traverse(first.isRevoked).map(_.forall(identity)), "all on node a")
+          _ <- eventually(jtis.traverse(second.isRevoked).map(_.forall(identity)), "all on node b")
         } yield ()
       }
     }

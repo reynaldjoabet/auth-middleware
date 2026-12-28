@@ -177,15 +177,15 @@ final case class JwtIntrospectionResponse(
     }
 
   private def processor(clientId: String): DefaultJWTProcessor[SecurityContext] = {
-    val p = new DefaultJWTProcessor[SecurityContext]()
-    p.setJWSTypeVerifier(TokenVerification.typeVerifier(Set(JwtIntrospectionResponse.TokenType)))
-    p.setJWSKeySelector(
+    val processor = new DefaultJWTProcessor[SecurityContext]()
+    processor.setJWSTypeVerifier(TokenVerification.typeVerifier(Set(JwtIntrospectionResponse.TokenType)))
+    processor.setJWSKeySelector(
       new JWSVerificationKeySelector[SecurityContext](
         JwtIntrospectionResponse.Algorithms.asJava,
         keySource
       )
     )
-    p.setJWTClaimsSetVerifier(
+    processor.setJWTClaimsSetVerifier(
       new DefaultJWTClaimsVerifier[SecurityContext](
         (audiences + clientId).asJava,
         new JWTClaimsSet.Builder().issuer(issuer).build(),
@@ -193,7 +193,7 @@ final case class JwtIntrospectionResponse(
         null
       )
     )
-    p
+    processor
   }
 
 }

@@ -44,16 +44,16 @@ object TestTokens {
       expiresIn: FiniteDuration = 5.minutes
   ): JWTClaimsSet = {
     val now = System.currentTimeMillis()
-    val b   = new JWTClaimsSet.Builder()
+    val builder   = new JWTClaimsSet.Builder()
       .issuer(iss)
       .audience(aud)
       .issueTime(new Date(now))
       .expirationTime(new Date(now + expiresIn.toMillis))
       .claim("client_id", "mobile-app")
-    Option(sub).foreach(b.subject)
-    scope.foreach(b.claim("scope", _))
-    jti.foreach(b.jwtID)
-    b.build()
+    Option(sub).foreach(builder.subject)
+    scope.foreach(builder.claim("scope", _))
+    jti.foreach(builder.jwtID)
+    builder.build()
   }
 
   def sign(
@@ -117,14 +117,14 @@ object TestTokens {
       ath: Option[String] = None,
       nonce: Option[String] = None
   ): String = {
-    val b = new JWTClaimsSet.Builder()
+    val builder = new JWTClaimsSet.Builder()
       .jwtID(jti)
       .claim("htm", method)
       .claim("htu", htu)
       .issueTime(new Date(System.currentTimeMillis() + iatOffset.toMillis))
       .claim("ath", ath.getOrElse(DpopKeys.accessTokenHash(accessToken)))
-    nonce.foreach(b.claim("nonce", _))
-    val claimsSet = b.build()
+    nonce.foreach(builder.claim("nonce", _))
+    val claimsSet = builder.build()
     val jwt       = new SignedJWT(
       new JWSHeader.Builder(JWSAlgorithm.ES256)
         .`type`(typ)

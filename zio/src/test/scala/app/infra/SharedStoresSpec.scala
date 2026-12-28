@@ -59,14 +59,14 @@ object SharedStoresSpec extends ZIOSpecDefault {
       },
       test("a revoked token is revoked until its expiry; others are not") {
         for {
-          b             <- backend
+          backend             <- backend
           (live, lapsed) = (key(), key())
-          before        <- b.stores.denylist.isRevoked(live)
-          _             <- b.revoke(live, 1.minute)
-          _             <- b.revoke(lapsed, 1.milli)
+          before        <- backend.stores.denylist.isRevoked(live)
+          _             <- backend.revoke(live, 1.minute)
+          _             <- backend.revoke(lapsed, 1.milli)
           _             <- soon
-          revoked       <- b.stores.denylist.isRevoked(live)
-          expired       <- b.stores.denylist.isRevoked(lapsed)
+          revoked       <- backend.stores.denylist.isRevoked(live)
+          expired       <- backend.stores.denylist.isRevoked(lapsed)
         } yield assertTrue(!before, revoked, !expired)
       },
       test("a nonce is good once; an unknown or expired one never") {

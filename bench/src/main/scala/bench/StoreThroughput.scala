@@ -62,7 +62,7 @@ object StoreThroughput extends IOApp {
     val rounds    = args.lift(3).fold(3)(_.toInt)
     val fibers    = args.lift(4).fold(48)(_.toInt)
 
-    val db = DbConfig(
+    val databaseConfig = DbConfig(
       host = "127.0.0.1",
       port = pgPort.refineUnsafe[Interval.Closed[1, 65535]],
       name = "auth",
@@ -109,17 +109,17 @@ object StoreThroughput extends IOApp {
       }
 
     def postgres(maxBatch: Int): Resource[IO, SharedStores[IO]] =
-      PostgresStores.resource[IO](db, pgSettings.copy(maxBatch = maxBatch.refineUnsafe))
+      PostgresStores.resource[IO](databaseConfig, pgSettings.copy(maxBatch = maxBatch.refineUnsafe))
 
     // Admin session: toggles UNLOGGED and empties the tables between runs.
-    val admin = PostgresStores.session[IO](db, pgSettings.copy(commandTimeout = 30.seconds))
+    val admin = PostgresStores.session[IO](databaseConfig, pgSettings.copy(commandTimeout = 30.seconds))
 
     def setLogged(logged: Boolean): IO[Unit] = {
       val mode = if (logged) "LOGGED" else "UNLOGGED"
-      admin.use { s =>
+      admin.use { session =>
         List("auth.dpop_spent_jtis", "auth.dpop_nonces").traverse_ { table =>
-          s.execute(sql"TRUNCATE #$table".command) *>
-            s.execute(sql"ALTER TABLE #$table SET #$mode".command)
+          session.execute(sql"TRUNCATE #$table".command) *>
+            session.execute(sql"ALTER TABLE #$table SET #$mode".command)
         }
       }
     }
@@ -149,7 +149,7 @@ object StoreThroughput extends IOApp {
 
     for {
       // Schema first (Flyway, as the service does), then the revoked set in both stores.
-      _       <- Database.pool[IO](db).use(Database.migrate[IO](_))
+      _       <- Database.pool[IO](databaseConfig).use(Database.migrate[IO](_))
       _       <- postgres(256).use(s => revokedJtis.traverse_(revoke(s, _)))
       _       <- redis.use(s => revokedJtis.traverse_(revoke(s, _)))
       _       <- IO.println(s"$fibers callers, ${seconds}s per run, $rounds rounds (plus a warm-up)")
@@ -183,14 +183,14 @@ object StoreThroughput extends IOApp {
       start    <- IO.monotonic
       deadline  = start + duration
       perFiber <- List.fill(fibers)(()).parTraverse { _ =>
-                    def loop(acc: List[Long], errors: Long): IO[(List[Long], Long)] =
-                      IO.monotonic.flatMap { t0 =>
-                        if (t0 >= deadline) IO.pure((acc, errors))
+                    def loop(latencies: List[Long], errors: Long): IO[(List[Long], Long)] =
+                      IO.monotonic.flatMap { started =>
+                        if (started >= deadline) IO.pure((latencies, errors))
                         else
-                          call.attempt.flatMap { r =>
+                          call.attempt.flatMap { outcome =>
                             IO.monotonic.flatMap { t1 =>
-                              val took = (t1 - t0).toNanos
-                              if (r.isRight) loop(took :: acc, errors) else loop(acc, errors + 1)
+                              val took = (t1 - started).toNanos
+                              if (outcome.isRight) loop(took :: latencies, errors) else loop(latencies, errors + 1)
                             }
                           }
                       }
@@ -201,13 +201,13 @@ object StoreThroughput extends IOApp {
       server1 <- serverCpuSeconds
     } yield {
       val latencies      = perFiber.flatMap(_._1).toArray.sorted
-      def pct(p: Double) =
-        if (latencies.isEmpty) 0.0 else latencies(((latencies.length - 1) * p).toInt) / 1e6
+      def percentile(fraction: Double) =
+        if (latencies.isEmpty) 0.0 else latencies(((latencies.length - 1) * fraction).toInt) / 1e6
       Result(
         ops = latencies.length.toLong,
         seconds = (end - start).toNanos / 1e9,
-        p50 = pct(0.50),
-        p99 = pct(0.99),
+        p50 = percentile(0.50),
+        p99 = percentile(0.99),
         errors = perFiber.map(_._2).sum,
         clientCpu = client1 - client0,
         serverCpu = server1 - server0
@@ -237,10 +237,10 @@ object StoreThroughput extends IOApp {
     }
 
   // [[dd-]hh:]mm:ss.cc
-  private def parseCpuTime(s: String): Double = {
-    val (days, rest) = s.split('-') match {
+  private def parseCpuTime(time: String): Double = {
+    val (days, rest) = time.split('-') match {
       case Array(d, r) => (d.toDouble, r)
-      case _           => (0.0, s)
+      case _           => (0.0, time)
     }
     days * 86400 + rest.split(':').foldLeft(0.0)((acc, part) => acc * 60 + part.toDouble)
   }

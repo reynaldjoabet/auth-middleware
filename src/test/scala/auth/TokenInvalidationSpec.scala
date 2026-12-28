@@ -93,19 +93,19 @@ class TokenInvalidationSpec extends CatsEffectSuite {
 
   test("a valid token with neither is 403 insufficient_scope, naming the scope but not the role") {
     current.flatMap(get(_, token(roles = List("Manager"), scope = Some("accounts:read")))).map {
-      r =>
-        assertEquals(r.status, Status.Forbidden)
-        assert(challenge(r).contains("""error="insufficient_scope""""), challenge(r))
-        assert(challenge(r).contains("""scope="payroll.read""""), challenge(r))
-        assert(!challenge(r).contains("PayrollAdmin"), "role names are internal")
+      response =>
+        assertEquals(response.status, Status.Forbidden)
+        assert(challenge(response).contains("""error="insufficient_scope""""), challenge(response))
+        assert(challenge(response).contains("""scope="payroll.read""""), challenge(response))
+        assert(!challenge(response).contains("PayrollAdmin"), "role names are internal")
     }
   }
 
   test("an invalid token is 401, never 403, whatever it claims") {
     val forged = sign(claims(scope = Some("payroll.read")), key = rogueKey)
-    current.flatMap(get(_, forged)).map { r =>
-      assertEquals(r.status, Status.Unauthorized)
-      assert(challenge(r).contains("invalid_token"), challenge(r))
+    current.flatMap(get(_, forged)).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
+      assert(challenge(response).contains("invalid_token"), challenge(response))
     }
   }
 

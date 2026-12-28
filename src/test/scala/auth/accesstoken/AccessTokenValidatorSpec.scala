@@ -21,11 +21,11 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   import TestTokens.*
 
   private def validator(
-      cfg: AccessTokenConfig = config,
+      settings: AccessTokenConfig = config,
       denylist: TokenDenylist[IO] = TokenDenylist.none[IO]
   ): AccessTokenValidator[IO] =
     AccessTokenValidator
-      .withKeySource[IO](cfg, keySource, AuthEvents.noop[IO], denylist)
+      .withKeySource[IO](settings, keySource, AuthEvents.noop[IO], denylist)
 
   // The default token claims minus the named claim(s), to exercise the RFC 9068
   // §2.2 required-claims check. Round-trips through the JSON object so the key is
@@ -42,13 +42,13 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   // routes to authFailed's internalDetail, not into the client-facing AuthError).
   private final class CapturingEvents extends AuthEvents[IO] {
 
-    private val buf                               = scala.collection.mutable.ListBuffer.empty[String]
-    def authSucceeded(ctx: AuthContext): IO[Unit] = IO.unit
+    private val recorded                              = scala.collection.mutable.ListBuffer.empty[String]
+    def authSucceeded(context: AuthContext): IO[Unit] = IO.unit
 
     def authFailed(error: AuthError, internalDetail: String): IO[Unit] =
-      IO(buf += internalDetail)
+      IO(recorded += internalDetail)
 
-    def details: List[String] = buf.toList
+    def details: List[String] = recorded.toList
 
   }
 
@@ -64,10 +64,10 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
     List("sub", "exp", "iat", "client_id", "jti")
   )).foreach { drop =>
     test(s"rejects a token missing required claim(s): ${drop.mkString(", ")}") {
-      val events = new CapturingEvents
-      val v      = AccessTokenValidator
+      val events    = new CapturingEvents
+      val validator = AccessTokenValidator
         .withKeySource[IO](config, keySource, events, TokenDenylist.none[IO])
-      v.validate(sign(claimsWithout(drop*))).map { result =>
+      validator.validate(sign(claimsWithout(drop*))).map { result =>
         assertEquals(result, Left(AuthError.InvalidToken.Rejected))
         assertEquals(
           events.details,
@@ -81,30 +81,30 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
 
   test("accepts a valid token and exposes subject, client, scopes and jti") {
     validator().validate(sign(claims())).map { result =>
-      val ctx = result.fold(e => fail(s"expected success, got $e"), identity)
-      assertEquals(ctx.subject.value: String, "user-123")
-      assertEquals(ctx.clientId.map(c => c.value: String), Some("mobile-app"))
+      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      assertEquals(context.subject.value: String, "user-123")
+      assertEquals(context.clientId.map(c => c.value: String), Some("mobile-app"))
       assertEquals(
-        ctx.scopes.map(s => s.value: String),
+        context.scopes.map(s => s.value: String),
         Set("accounts:read", "payments:read")
       )
-      assertEquals(ctx.tokenId.map(j => j.value: String), Some("jti-abc"))
+      assertEquals(context.tokenId.map(j => j.value: String), Some("jti-abc"))
     }
   }
 
   test("hasScope reflects the token's granted scopes") {
     validator().validate(sign(claims())).map { result =>
-      val ctx = result.fold(e => fail(s"expected success, got $e"), identity)
-      assert(ctx.hasScope(ScopeToken("accounts:read")))
-      assert(!ctx.hasScope(ScopeToken("admin:all")))
+      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      assert(context.hasScope(ScopeToken("accounts:read")))
+      assert(!context.hasScope(ScopeToken("admin:all")))
     }
   }
 
   test("parses scopes from an `scp` array claim") {
-    val c = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims(scope = None))
+    val changedClaims = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims(scope = None))
       .claim("scp", java.util.List.of("transfers:write", "accounts:read"))
       .build()
-    validator().validate(sign(c)).map { result =>
+    validator().validate(sign(changedClaims)).map { result =>
       assertEquals(
         result.map(_.scopes.map(s => s.value: String)),
         Right(Set("transfers:write", "accounts:read"))
@@ -171,9 +171,9 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
 
   test("accepts an M2M token whose sub equals client_id (RFC 9068 §2.2)") {
     validator().validate(sign(claims(sub = "mobile-app"))).map { result =>
-      val ctx = result.fold(e => fail(s"expected success, got $e"), identity)
-      assertEquals(ctx.subject.value: String, "mobile-app")
-      assertEquals(ctx.clientId.map(c => c.value: String), Some("mobile-app"))
+      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      assertEquals(context.subject.value: String, "mobile-app")
+      assertEquals(context.clientId.map(c => c.value: String), Some("mobile-app"))
     }
   }
 
@@ -222,11 +222,11 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   test(
     "a token with no jti skips the denylist when jti is relaxed out of requiredClaims"
   ) {
-    val cfg     = config.copy(requiredClaims = Set("sub", "exp", "iat"))
-    val denyAll = new TokenDenylist[IO] {
+    val withoutJti = config.copy(requiredClaims = Set("sub", "exp", "iat"))
+    val denyAll    = new TokenDenylist[IO] {
       def isRevoked(tokenId: String): IO[Boolean] = IO.pure(true)
     }
-    validator(cfg, denyAll).validate(sign(claims(jti = None))).map { result =>
+    validator(withoutJti, denyAll).validate(sign(claims(jti = None))).map { result =>
       assert(
         result.isRight,
         result.toString
@@ -238,25 +238,25 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
     val downSource = new JWKSource[SecurityContext] {
       def get(
           selector: JWKSelector,
-          ctx: SecurityContext
+          context: SecurityContext
       ): java.util.List[JWK] =
         throw new KeySourceException("JWKS endpoint unreachable")
     }
-    val v = AccessTokenValidator.withKeySource[IO](
+    val validator = AccessTokenValidator.withKeySource[IO](
       config,
       downSource,
       AuthEvents.noop[IO],
       TokenDenylist.none[IO]
     )
-    v.validate(sign(claims())).map { result =>
+    validator.validate(sign(claims())).map { result =>
       assertEquals(result, Left(AuthError.ValidationUnavailable))
     }
   }
 
   test("parses a DPoP cnf.jkt binding via Nimbus") {
     validator().validate(sign(dpopBoundClaims())).map { result =>
-      val ctx = result.fold(e => fail(s"expected success, got $e"), identity)
-      ctx.confirmation match {
+      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      context.confirmation match {
         case Some(ConfirmationClaim.DPoP(jkt)) =>
           assertEquals(jkt.value: String, dpopJkt)
         case other => fail(s"expected DPoP confirmation, got $other")
@@ -283,21 +283,21 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   }
 
   test("rejects a token missing the required client_id claim (RFC 9068)") {
-    val c = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
+    val changedClaims = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
       .claim("client_id", null)
       .build()
-    validator().validate(sign(c)).map { result =>
+    validator().validate(sign(changedClaims)).map { result =>
       assertEquals(result, Left(AuthError.InvalidToken.Rejected))
     }
   }
 
   test("clientId falls back to azp when client_id is not in requiredClaims") {
-    val cfg = config.copy(requiredClaims = Set("sub", "exp", "iat")) // relaxed: client_id optional
-    val c   = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
+    val withoutClientId = config.copy(requiredClaims = Set("sub", "exp", "iat")) // relaxed: client_id optional
+    val changedClaims   = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
       .claim("client_id", null)
       .claim("azp", "svc-account")
       .build()
-    validator(cfg).validate(sign(c)).map { result =>
+    validator(withoutClientId).validate(sign(changedClaims)).map { result =>
       assertEquals(
         result.map(_.clientId.map(id => id.value: String)),
         Right(Some("svc-account"))
@@ -306,22 +306,22 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   }
 
   test("rejects a not-yet-valid token (nbf in the future)") {
-    val c = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
+    val changedClaims = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
       .notBeforeTime(
         new java.util.Date(System.currentTimeMillis() + 10.minutes.toMillis)
       )
       .build()
-    validator().validate(sign(c)).map { result =>
+    validator().validate(sign(changedClaims)).map { result =>
       assertEquals(result, Left(AuthError.InvalidToken.Rejected))
     }
   }
 
   test("accepts a token whose aud is a list containing this API") {
-    val c = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
+    val changedClaims = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
       .audience(java.util.List.of("https://other-api.example", audience))
       .build()
     validator()
-      .validate(sign(c))
+      .validate(sign(changedClaims))
       .map(result => assert(result.isRight, result.toString))
   }
 
@@ -344,18 +344,18 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   }
 
   test("rejects a cnf carrying both jkt and x5t#S256") {
-    val cnf = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
+    val boundClaims = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
       .claim("cnf", java.util.Map.of("jkt", dpopJkt, "x5t#S256", dpopJkt))
       .build()
-    validator().validate(sign(cnf)).map { result =>
+    validator().validate(sign(boundClaims)).map { result =>
       assertEquals(result, Left(AuthError.InvalidToken.Rejected))
     }
   }
 
   test("parses an mTLS cnf.x5t#S256 binding via Nimbus") {
     validator().validate(sign(mtlsBoundClaims(dpopJkt))).map { result =>
-      val ctx = result.fold(e => fail(s"expected success, got $e"), identity)
-      ctx.confirmation match {
+      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      context.confirmation match {
         case Some(ConfirmationClaim.MutualTls(t)) =>
           assertEquals(t.value: String, dpopJkt)
         case other => fail(s"expected MutualTls confirmation, got $other")

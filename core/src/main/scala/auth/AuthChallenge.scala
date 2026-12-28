@@ -53,12 +53,12 @@ object AuthChallenge {
         // RFC 9449 §8-9: hand the client a fresh DPoP-Nonce to echo in the
         // `nonce` claim of its next proof. Not a hard failure — a challenge.
         val description = "a DPoP proof carrying a server-provided nonce is required"
-        val c           = challenge(
+        val refusal           = challenge(
           401,
           s"""DPoP realm="$realm"$algsParam, error="use_dpop_nonce", error_description="$description"""",
           body = Some(("use_dpop_nonce", description))
         )
-        c.copy(headers = c.headers :+ ("DPoP-Nonce" -> (nonce.value: String)))
+        refusal.copy(headers = refusal.headers :+ ("DPoP-Nonce" -> (nonce.value: String)))
       case AuthError.AccessDenied =>
         // Nothing the client can request would change the answer, so no
         // WWW-Authenticate: the response is a plain refusal.

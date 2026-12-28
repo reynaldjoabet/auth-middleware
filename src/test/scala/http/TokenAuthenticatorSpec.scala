@@ -60,31 +60,31 @@ class TokenAuthenticatorSpec extends FunSuite {
   private def get(uri: String): Http.RequestBuilder =
     new Http.RequestBuilder().method("GET").uri(uri)
 
-  private def header(r: Result, name: String): Option[String] =
-    r.headers().asScala.get(name)
+  private def header(result: Result, name: String): Option[String] =
+    result.headers().asScala.get(name)
 
-  private def challenge(r: Result): String =
-    header(r, Http.HeaderNames.WWW_AUTHENTICATE).getOrElse("")
+  private def challenge(result: Result): String =
+    header(result, Http.HeaderNames.WWW_AUTHENTICATE).getOrElse("")
 
   // ── OAuth 2.1 request hygiene ───────────────────────────────────────────
 
   test("access token in the query string → 400 invalid_request") {
-    val r = run(get("/x?access_token=abc").build())
-    assertEquals(r.status(), 400)
-    assert(challenge(r).contains("invalid_request"))
-    assert(challenge(r).contains("query string"))
+    val result = run(get("/x?access_token=abc").build())
+    assertEquals(result.status(), 400)
+    assert(challenge(result).contains("invalid_request"))
+    assert(challenge(result).contains("query string"))
   }
 
   test(
     "query token is rejected even alongside a valid-looking Authorization header"
   ) {
-    val r = run(
+    val result = run(
       get("/x?access_token=abc")
         .header(Http.HeaderNames.AUTHORIZATION, "Bearer sometoken")
         .build()
     )
-    assertEquals(r.status(), 400)
-    assert(challenge(r).contains("invalid_request"))
+    assertEquals(result.status(), 400)
+    assert(challenge(result).contains("invalid_request"))
   }
 
   test("multiple Authorization headers → 400 invalid_request") {
@@ -93,44 +93,44 @@ class TokenAuthenticatorSpec extends FunSuite {
         Http.HeaderNames.AUTHORIZATION -> List("Bearer a", "Bearer b").asJava
       ).asJava
     )
-    val r = run(get("/x").headers(headers).build())
-    assertEquals(r.status(), 400)
-    assert(challenge(r).contains("Multiple Authorization headers"))
+    val result = run(get("/x").headers(headers).build())
+    assertEquals(result.status(), 400)
+    assert(challenge(result).contains("Multiple Authorization headers"))
   }
 
   test("no credentials → 401 with a Bearer challenge") {
-    val r = run(get("/x").build())
-    assertEquals(r.status(), 401)
-    assert(challenge(r).startsWith("Bearer realm="))
+    val result = run(get("/x").build())
+    assertEquals(result.status(), 401)
+    assert(challenge(result).startsWith("Bearer realm="))
   }
 
   test("no credentials with requireDPoP → DPoP challenge") {
-    val r = run(get("/x").build(), requireDPoP = true)
-    assertEquals(r.status(), 401)
-    assert(challenge(r).startsWith("DPoP realm="))
+    val result = run(get("/x").build(), requireDPoP = true)
+    assertEquals(result.status(), 401)
+    assert(challenge(result).startsWith("DPoP realm="))
   }
 
   test("unsupported scheme → 401 invalid_token") {
-    val r = run(
+    val result = run(
       get("/x")
         .header(Http.HeaderNames.AUTHORIZATION, "Basic dXNlcjpwdw==")
         .build()
     )
-    assertEquals(r.status(), 401)
-    assert(challenge(r).contains("Unsupported token type"))
+    assertEquals(result.status(), 401)
+    assert(challenge(result).contains("Unsupported token type"))
   }
 
   test("Bearer presentation on a requireDPoP pipeline → DPoP challenge") {
-    val r = run(
+    val result = run(
       get("/x").header(Http.HeaderNames.AUTHORIZATION, "Bearer abc").build(),
       requireDPoP = true
     )
-    assertEquals(r.status(), 401)
-    assert(challenge(r).contains("requires DPoP-bound access tokens"))
+    assertEquals(result.status(), 401)
+    assert(challenge(result).contains("requires DPoP-bound access tokens"))
   }
 
   test("oversized Authorization header → 400 before any parsing") {
-    val r = run(
+    val result = run(
       get("/x")
         .header(
           Http.HeaderNames.AUTHORIZATION,
@@ -138,21 +138,21 @@ class TokenAuthenticatorSpec extends FunSuite {
         )
         .build()
     )
-    assertEquals(r.status(), 400)
-    assert(challenge(r).contains("maximum length"))
+    assertEquals(result.status(), 400)
+    assert(challenge(result).contains("maximum length"))
   }
 
   test(
     "malformed token → 401 with a fixed description, no validator internals"
   ) {
-    val r = run(
+    val result = run(
       get("/x")
         .header(Http.HeaderNames.AUTHORIZATION, "Bearer not-a-jwt")
         .build()
     )
-    assertEquals(r.status(), 401)
-    assert(challenge(r).contains("invalid_token"))
-    assert(challenge(r).contains("Malformed token"))
+    assertEquals(result.status(), 401)
+    assert(challenge(result).contains("invalid_token"))
+    assert(challenge(result).contains("Malformed token"))
   }
 
   test("every challenge carries Cache-Control: no-store (RFC 6749 §5.1)") {
@@ -163,13 +163,13 @@ class TokenAuthenticatorSpec extends FunSuite {
         get("/x").header(Http.HeaderNames.AUTHORIZATION, "Bearer bad").build()
       )
     )
-    challenges.foreach { r =>
+    challenges.foreach { result =>
       assertEquals(
-        header(r, SecurityHeaders.CACHE_CONTROL),
+        header(result, SecurityHeaders.CACHE_CONTROL),
         Some(SecurityHeaders.CACHE_CONTROL_NO_STORE)
       )
       assertEquals(
-        header(r, SecurityHeaders.PRAGMA),
+        header(result, SecurityHeaders.PRAGMA),
         Some(SecurityHeaders.PRAGMA_NO_CACHE)
       )
     }
@@ -199,14 +199,14 @@ class TokenAuthenticatorSpec extends FunSuite {
     // No Authorization header at all: a second full run would 401. Passing
     // proves the pipeline trusts the attrs instead of re-verifying (which for
     // DPoP would spend the proof's jti twice).
-    val r = run(preAuthenticated(dpopBound = false))
-    assertEquals(r.status(), 200)
+    val result = run(preAuthenticated(dpopBound = false))
+    assertEquals(result.status(), 200)
   }
 
   test("requireDPoP delta is still enforced on a pre-authenticated request") {
-    val r = run(preAuthenticated(dpopBound = false), requireDPoP = true)
-    assertEquals(r.status(), 401)
-    assert(challenge(r).contains("requires DPoP-bound access tokens"))
+    val result = run(preAuthenticated(dpopBound = false), requireDPoP = true)
+    assertEquals(result.status(), 401)
+    assert(challenge(result).contains("requires DPoP-bound access tokens"))
 
     val ok = run(preAuthenticated(dpopBound = true), requireDPoP = true)
     assertEquals(ok.status(), 200)

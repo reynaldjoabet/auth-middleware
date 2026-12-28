@@ -84,13 +84,13 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     } yield Recorded(telemetry, layers.get[Tracing], reader, exporter)
   }
 
-  private def validator(r: Recorded, denylist: TokenDenylist) =
+  private def validator(recorded: Recorded, denylist: TokenDenylist) =
     new AccessTokenValidator(
       config,
       keySource,
-      r.telemetry.denylist(denylist),
-      new AuthEvents(r.telemetry),
-      telemetry = r.telemetry
+      recorded.telemetry.denylist(denylist),
+      new AuthEvents(recorded.telemetry),
+      telemetry = recorded.telemetry
     )
 
   private def failing(span: SpanData): Boolean = span.getStatus.getStatusCode == StatusCode.ERROR
@@ -103,14 +103,14 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
   def spec = suite("AuthTelemetry")(
     test("counts and times a validation by its outcome; a rejection is not a failed span") {
       for {
-        r         <- recorded
-        accepting  = validator(r, TokenDenylist.none)
+        recorded         <- recorded
+        accepting  = validator(recorded, TokenDenylist.none)
         _         <- accepting.validate(sign(claims()))
         _         <- accepting.validate("not a token")
-        decisions <- r.counts("auth.decisions", "auth.outcome")
-        timed     <- r.counts("auth.validation.duration", "auth.outcome")
-        lookups   <- r.counts("auth.denylist.duration", "auth.denylist.outcome")
-        spans     <- r.spans
+        decisions <- recorded.counts("auth.decisions", "auth.outcome")
+        timed     <- recorded.counts("auth.validation.duration", "auth.outcome")
+        lookups   <- recorded.counts("auth.denylist.duration", "auth.denylist.outcome")
+        spans     <- recorded.spans
       } yield assertTrue(
         decisions.get("success").contains(1L),
         decisions.values.sum == 2L,
@@ -123,34 +123,34 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     test("a store that can't answer fails its span and the validation's") {
       val down: TokenDenylist = _ => ZIO.fail(new RuntimeException("down"))
       for {
-        r       <- recorded
-        _       <- validator(r, down).validate(sign(claims()))
-        lookups <- r.counts("auth.denylist.duration", "auth.denylist.outcome")
-        spans   <- r.spans
+        recorded       <- recorded
+        _       <- validator(recorded, down).validate(sign(claims()))
+        lookups <- recorded.counts("auth.denylist.duration", "auth.denylist.outcome")
+        spans   <- recorded.spans
       } yield assertTrue(lookups == Map("error" -> 1L), spans.size == 2, spans.forall(failing))
     },
     test("introspection is timed by its answer") {
       for {
-        r        <- recorded
-        _        <- r.telemetry.introspection(ZIO.succeed(IntrospectionResult.Inactive))
-        _        <- r.telemetry.introspection(ZIO.succeed(IntrospectionResult.Unavailable))
-        answers  <- r.counts("auth.introspection.duration", "auth.introspection.result")
-        failures <- r.spans.map(_.count(failing))
+        recorded        <- recorded
+        _        <- recorded.telemetry.introspection(ZIO.succeed(IntrospectionResult.Inactive))
+        _        <- recorded.telemetry.introspection(ZIO.succeed(IntrospectionResult.Unavailable))
+        answers  <- recorded.counts("auth.introspection.duration", "auth.introspection.result")
+        failures <- recorded.spans.map(_.count(failing))
       } yield assertTrue(answers == Map("inactive" -> 1L, "unavailable" -> 1L), failures == 1)
     },
     test("key fetches and the token cache are counted") {
       for {
-        r <- recorded
-        _  = r.telemetry
+        recorded <- recorded
+        _  = recorded.telemetry
               .jwksRetriever(_ => null)
               .retrieveResource(
                 java.net.URI.create("https://issuer.example/jwks").toURL
               )
-        _        = r.telemetry.jwksEvent("outage")
-        _        = r.telemetry.tokenCacheStats.foreach(_.recordHits(3))
-        fetches <- r.counts("auth.jwks.fetch.duration", "auth.jwks.outcome")
-        events  <- r.counts("auth.jwks.events", "auth.jwks.event")
-        cache   <- r.counts("auth.token_cache.lookups", "result")
+        _        = recorded.telemetry.jwksEvent("outage")
+        _        = recorded.telemetry.tokenCacheStats.foreach(_.recordHits(3))
+        fetches <- recorded.counts("auth.jwks.fetch.duration", "auth.jwks.outcome")
+        events  <- recorded.counts("auth.jwks.events", "auth.jwks.event")
+        cache   <- recorded.counts("auth.token_cache.lookups", "result")
       } yield assertTrue(
         fetches == Map("success" -> 1L),
         events == Map("outage" -> 1L),
@@ -160,19 +160,19 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
     test("a request's span joins the caller's trace, holds the spans inside, and fails on a 5xx") {
       val caller = "0af7651916cd43dd8448eb211c80319c"
       for {
-        r     <- recorded
+        recorded     <- recorded
         inside = Handler.fromZIO(
-                   r.telemetry
+                   recorded.telemetry
                      .introspection(ZIO.succeed(IntrospectionResult.Active))
                      .as(Response.status(Status.ServiceUnavailable))
                  )
-        traced = ServerTracing(r.tracing, HttpApi.ProbePaths)(inside)
+        traced = ServerTracing(recorded.tracing, HttpApi.ProbePaths)(inside)
         call   = (request: Request) => ZIO.scoped(traced.runZIO(request).merge): Task[Response]
         _     <- call(get("/me").addHeader("traceparent", s"00-$caller-b7ad6b7169203331-01"))
-        spans <- r.spans
+        spans <- recorded.spans
         server = spans.filter(_.getKind == SpanKind.SERVER)
         _     <- call(get("/health"))
-        after <- r.spans
+        after <- recorded.spans
       } yield assertTrue(
         server.map(_.getName) == List("GET"),
         server.forall(failing),

@@ -85,58 +85,58 @@ class ScopeActionsSpec extends FunSuite {
       new JWTClaimsSet.Builder().subject(subject).build()
     )
 
-  private def request(p: Option[Principal]): Http.Request = {
+  private def request(principal: Option[Principal]): Http.Request = {
     val base = new Http.RequestBuilder().method("GET").uri("/x").build()
-    p.fold(base)(pr => base.addAttr(SecurityAttrs.PRINCIPAL, pr))
+    principal.fold(base)(pr => base.addAttr(SecurityAttrs.PRINCIPAL, pr))
   }
 
   private def run(action: Action[?], req: Http.Request): Result =
     action.call(req).toCompletableFuture.join()
 
-  private def challenge(r: Result): String =
-    r.headers().asScala.getOrElse(Http.HeaderNames.WWW_AUTHENTICATE, "")
+  private def challenge(result: Result): String =
+    result.headers().asScala.getOrElse(Http.HeaderNames.WWW_AUTHENTICATE, "")
 
   // ── ScopeCheckAction (ALL) ──────────────────────────────────────────────
 
   test("no principal → 401 invalid_token") {
-    val r = run(scopeAction(classOf[SingleCarrier]), request(None))
-    assertEquals(r.status(), 401)
-    assert(challenge(r).contains("invalid_token"))
+    val result = run(scopeAction(classOf[SingleCarrier]), request(None))
+    assertEquals(result.status(), 401)
+    assert(challenge(result).contains("invalid_token"))
   }
 
   test("missing scope → 403 advertising the required scope") {
-    val r = run(
+    val result = run(
       scopeAction(classOf[SingleCarrier]),
       request(Some(principal(Set("accounts.read"))))
     )
-    assertEquals(r.status(), 403)
-    assert(challenge(r).contains("insufficient_scope"))
-    assert(challenge(r).contains("billing.invoices.read"))
+    assertEquals(result.status(), 403)
+    assert(challenge(result).contains("insufficient_scope"))
+    assert(challenge(result).contains("billing.invoices.read"))
   }
 
   test("ALL semantics: one of two scopes → 403 advertising the full set") {
-    val r = run(
+    val result = run(
       scopeAction(classOf[AllCarrier]),
       request(Some(principal(Set("billing.invoices.read"))))
     )
-    assertEquals(r.status(), 403)
-    assert(challenge(r).contains("billing.invoices.read audit.events.read"))
+    assertEquals(result.status(), 403)
+    assert(challenge(result).contains("billing.invoices.read audit.events.read"))
   }
 
   test("ALL semantics: both scopes present → passes through") {
-    val r = run(
+    val result = run(
       scopeAction(classOf[AllCarrier]),
       request(
         Some(principal(Set("billing.invoices.read", "audit.events.read")))
       )
     )
-    assertEquals(r.status(), 200)
+    assertEquals(result.status(), 200)
   }
 
   test(
     "client-credentials token (sub == client_id) → 403 insufficient_user_authentication"
   ) {
-    val r = run(
+    val result = run(
       scopeAction(classOf[SingleCarrier]),
       request(
         Some(
@@ -148,12 +148,12 @@ class ScopeActionsSpec extends FunSuite {
         )
       )
     )
-    assertEquals(r.status(), 403)
-    assert(challenge(r).contains("insufficient_user_authentication"))
+    assertEquals(result.status(), 403)
+    assert(challenge(result).contains("insufficient_user_authentication"))
   }
 
   test("requireUserIdentity = false admits machine tokens") {
-    val r = run(
+    val result = run(
       scopeAction(classOf[MachineCarrier]),
       request(
         Some(
@@ -165,7 +165,7 @@ class ScopeActionsSpec extends FunSuite {
         )
       )
     )
-    assertEquals(r.status(), 200)
+    assertEquals(result.status(), 200)
   }
 
   test("feature gate consults the FeatureChecker and fails closed") {
@@ -188,31 +188,31 @@ class ScopeActionsSpec extends FunSuite {
   // ── AnyScopeCheckAction (ANY) ───────────────────────────────────────────
 
   test("any-of passes when one accepted scope is present") {
-    val r = run(
+    val result = run(
       anyScopeAction(classOf[AnyCarrier]),
       request(Some(principal(Set("billing.invoices.manage"))))
     )
-    assertEquals(r.status(), 200)
+    assertEquals(result.status(), 200)
   }
 
   test("any-of rejects when none are present, advertising every option") {
-    val r = run(
+    val result = run(
       anyScopeAction(classOf[AnyCarrier]),
       request(Some(principal(Set("accounts.read"))))
     )
-    assertEquals(r.status(), 403)
+    assertEquals(result.status(), 403)
     assert(
-      challenge(r).contains("billing.invoices.read billing.invoices.manage")
+      challenge(result).contains("billing.invoices.read billing.invoices.manage")
     )
   }
 
   test("any-of with no principal → 401") {
-    val r = run(anyScopeAction(classOf[AnyCarrier]), request(None))
-    assertEquals(r.status(), 401)
+    val result = run(anyScopeAction(classOf[AnyCarrier]), request(None))
+    assertEquals(result.status(), 401)
   }
 
   test("any-of enforces the shared user-identity policy") {
-    val r = run(
+    val result = run(
       anyScopeAction(classOf[AnyCarrier]),
       request(
         Some(
@@ -224,16 +224,16 @@ class ScopeActionsSpec extends FunSuite {
         )
       )
     )
-    assertEquals(r.status(), 403)
-    assert(challenge(r).contains("insufficient_user_authentication"))
+    assertEquals(result.status(), 403)
+    assert(challenge(result).contains("insufficient_user_authentication"))
   }
 
   test("empty any-of list fails closed") {
-    val r = run(
+    val result = run(
       anyScopeAction(classOf[EmptyAnyCarrier]),
       request(Some(principal(Set("billing.invoices.read"))))
     )
-    assertEquals(r.status(), 403)
+    assertEquals(result.status(), 403)
   }
 
 }

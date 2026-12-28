@@ -27,7 +27,7 @@ object ReadinessDrain {
         .onInterrupt(
           draining.set(true) *>
             (ZIO.logInfo("Shutdown requested: failing readiness, still serving") @@
-              LogContext.kv("drainDelay" -> delay.render)) *>
+              LogContext.details("drainDelay" -> delay.render)) *>
             ZIO.sleep(delay)
         )
     }

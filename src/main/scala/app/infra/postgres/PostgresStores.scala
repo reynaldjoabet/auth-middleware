@@ -63,12 +63,12 @@ object PostgresStores {
     * background.
     */
   def resource[F[_]: Async: Network: Console](
-      db: DbConfig,
+      config: DbConfig,
       settings: PostgresStoreSettings
   ): Resource[F, SharedStores[F]] =
     for {
       pool <- SessionPool.resource[F](
-                session(db, settings),
+                session(config, settings),
                 settings.sessions,
                 settings.commandTimeout
               )
@@ -77,7 +77,7 @@ object PostgresStores {
       // pooled session busy, and a sweep must not fail for want of one (or
       // take one from a request).
       sweeping <- SessionPool.resource[F](
-                    session(db, settings.copy(commandTimeout = Sweeper.Timeout)),
+                    session(config, settings.copy(commandTimeout = Sweeper.Timeout)),
                     size = 1,
                     Sweeper.Timeout
                   )
@@ -89,7 +89,7 @@ object PostgresStores {
     * already given up on, which frees the session: see [[SessionPool]].
     */
   def session[F[_]: Async: Network: Console](
-      db: DbConfig,
+      config: DbConfig,
       settings: PostgresStoreSettings
   ): Resource[F, Session[F]] = {
     // Skunk traces and meters every statement; the stores already report
@@ -98,10 +98,10 @@ object PostgresStores {
     given MeterProvider[F]  = MeterProvider.noop[F]
     Session
       .Builder[F]
-      .withHost(db.host)
-      .withPort(db.port)
-      .withUserAndPassword(db.user, db.password.value)
-      .withDatabase(db.name)
+      .withHost(config.host)
+      .withPort(config.port)
+      .withUserAndPassword(config.user, config.password.value)
+      .withDatabase(config.name)
       .withConnectionParameters(
         Session.DefaultConnectionParameters ++ Map(
           "application_name"   -> "auth-middleware-store",

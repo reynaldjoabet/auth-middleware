@@ -82,9 +82,9 @@ object CredentialExtraction {
   // every character of every access token, so it showed up in profiles (about 4%
   // of CPU at 30k requests/s) before the tables.
   private def table(chars: String): Array[Boolean] = {
-    val t = new Array[Boolean](128)
-    chars.foreach(c => t(c.toInt) = true)
-    t
+    val table = new Array[Boolean](128)
+    chars.foreach(c => table(c.toInt) = true)
+    table
   }
 
   private val Alphanumeric = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"

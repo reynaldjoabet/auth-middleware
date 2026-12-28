@@ -42,7 +42,7 @@ abstract class DpopBaseSuite extends CatsEffectSuite {
     )
 
   protected val routes: AuthedRoutes[AuthContext, IO] = AuthedRoutes.of {
-    case GET -> Root / "accounts" as ctx => Ok(ctx.subject.value: String)
+    case GET -> Root / "accounts" as context => Ok(context.subject.value: String)
   }
 
   /**
@@ -87,10 +87,10 @@ abstract class DpopBaseSuite extends CatsEffectSuite {
     Request[IO](Method.GET, accountsUri)
       .putHeaders(org.http4s.Header.Raw(ci"Authorization", s"Bearer $token"))
 
-  protected def challengeOf(resp: Response[IO]): String =
-    resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+  protected def challengeOf(response: Response[IO]): String =
+    response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
 
-  protected def nonceOf(resp: Response[IO]): String =
-    resp.headers.get(ci"DPoP-Nonce").map(_.head.value).getOrElse("")
+  protected def nonceOf(response: Response[IO]): String =
+    response.headers.get(ci"DPoP-Nonce").map(_.head.value).getOrElse("")
 
 }

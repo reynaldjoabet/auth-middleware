@@ -83,17 +83,17 @@ object Dependencies {
   }
 
   // Helpers
-  private def http4s(a: String) =
-    "org.http4s" %% s"http4s-$a" % Version.http4s
+  private def http4s(artifact: String) =
+    "org.http4s" %% s"http4s-$artifact" % Version.http4s
 
-  private def tapir(a: String) =
-    "com.softwaremill.sttp.tapir" %% s"tapir-$a" % Version.tapir
+  private def tapir(artifact: String) =
+    "com.softwaremill.sttp.tapir" %% s"tapir-$artifact" % Version.tapir
 
-  private def sttp(a: String) =
-    "com.softwaremill.sttp.client4" %% a % Version.sttp4
+  private def sttp(artifact: String) =
+    "com.softwaremill.sttp.client4" %% artifact % Version.sttp4
 
-  private def circe(a: String) =
-    "io.circe" %% s"circe-$a" % Version.circe
+  private def circe(artifact: String) =
+    "io.circe" %% s"circe-$artifact" % Version.circe
 
   // ZIO
   lazy val zio        = "dev.zio" %% "zio"          % Version.zio

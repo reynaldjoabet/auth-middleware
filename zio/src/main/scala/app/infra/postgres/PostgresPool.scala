@@ -48,7 +48,7 @@ private[postgres] object PostgresPool {
     *   Postgres settings of every connection, besides `statement_timeout`
     */
   def scoped(
-      db: DbSettings,
+      database: DbSettings,
       name: String,
       size: Int,
       timeout: FiniteDuration,
@@ -56,7 +56,7 @@ private[postgres] object PostgresPool {
   ): ZIO[Scope, Throwable, PostgresPool] =
     for {
       source <-
-        ZIO.fromAutoCloseable(ZIO.attemptBlocking(open(db, name, size, timeout, sessionSettings)))
+        ZIO.fromAutoCloseable(ZIO.attemptBlocking(open(database, name, size, timeout, sessionSettings)))
       // NoOp: Magnum's own logger prints the values of a statement at TRACE.
       transactor <- (ZLayer.succeed[javax.sql.DataSource](source) >>>
                       TransactorZIO.layer(SqlLogger.NoOp)).build.map(_.get)
@@ -64,7 +64,7 @@ private[postgres] object PostgresPool {
     } yield new PostgresPool(transactor, permits, timeout)
 
   private def open(
-      db: DbSettings,
+      database: DbSettings,
       name: String,
       size: Int,
       timeout: FiniteDuration,
@@ -73,10 +73,10 @@ private[postgres] object PostgresPool {
     val settings = sessionSettings + ("statement_timeout" -> timeout.toMillis.toString)
     val config   = new HikariConfig()
     config.setPoolName(name)
-    config.setJdbcUrl(s"jdbc:postgresql://${db.host}:${db.port}/${db.name}")
-    config.setUsername(db.user)
+    config.setJdbcUrl(s"jdbc:postgresql://${database.host}:${database.port}/${database.name}")
+    config.setUsername(database.user)
     // Required by ServiceConfig when this backend is chosen.
-    db.password.foreach(password => config.setPassword(password.stringValue))
+    database.password.foreach(password => config.setPassword(password.stringValue))
     config.setMaximumPoolSize(size)
     config.setMinimumIdle(size)
     // How long the boot waits for the first connection. A request has its own,

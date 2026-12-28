@@ -54,16 +54,16 @@ object HttpApi {
     val secured = authentication.middleware(
       Routes(
         Method.GET / "me" -> handler { (_: Request) =>
-          withContext((ctx: AuthContext) => Response.text(s"sub=${ctx.subject}"))
+          withContext((context: AuthContext) => Response.text(s"sub=${context.subject}"))
         }
       )
     )
 
     val inFlight = new AtomicInteger(0)
-    (open ++ secured).transform(h =>
+    (open ++ secured).transform(handler =>
       loadShedding(inFlight, http.maxInFlight, shed)(
         timeout(Duration.fromScala(http.requestTimeout))(
-          requestId(tracing.fold(h)(ServerTracing(_, ProbePaths)(h)))
+          requestId(tracing.fold(handler)(ServerTracing(_, ProbePaths)(handler)))
         )
       )
     )
@@ -81,7 +81,7 @@ object HttpApi {
     * Reuse a safe inbound `X-Request-ID` or mint one (the shared [[app.http.RequestIds]] rules),
     * set it on the request and echo it on the response.
     */
-  def requestId(h: H): H =
+  def requestId(handler: H): H =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
       ZIO.suspendSucceed {
         val id = request.headers
@@ -93,7 +93,7 @@ object HttpApi {
           _.removeHeader(RequestIds.HeaderName)
             .addHeader(RequestIds.HeaderName, id)
         )
-        h(identified)
+        handler(identified)
           .map(_.addHeader(RequestIds.HeaderName, id))
           .mapError(_.addHeader(RequestIds.HeaderName, id))
       }
@@ -102,18 +102,18 @@ object HttpApi {
   /**
     * Past `limit`, the client gets `503` and the handler is interrupted.
     */
-  def timeout(limit: Duration)(h: H): H =
+  def timeout(limit: Duration)(handler: H): H =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
-      h(request).timeout(limit).map(_.getOrElse(Response.status(Status.ServiceUnavailable)))
+      handler(request).timeout(limit).map(_.getOrElse(Response.status(Status.ServiceUnavailable)))
     })
 
   /**
     * At most `max` requests in flight; the excess gets an immediate `503` + `Retry-After: 1`. Probe
     * paths are exempt (see `app.http.LoadShedding`).
     */
-  def loadShedding(inFlight: AtomicInteger, max: Int, shed: UIO[Unit] = ZIO.unit)(h: H): H =
+  def loadShedding(inFlight: AtomicInteger, max: Int, shed: UIO[Unit] = ZIO.unit)(handler: H): H =
     Handler.scoped[Any](Handler.fromFunctionZIO[Request] { request =>
-      if (ProbePaths.contains(request.path.encode)) h(request)
+      if (ProbePaths.contains(request.path.encode)) handler(request)
       else
         ZIO.suspendSucceed {
           if (inFlight.incrementAndGet() > max) {
@@ -124,7 +124,7 @@ object HttpApi {
                 headers = Headers("Retry-After" -> "1", "Cache-Control" -> "no-store")
               )
             )
-          } else h(request).ensuring(ZIO.succeed(inFlight.decrementAndGet()))
+          } else handler(request).ensuring(ZIO.succeed(inFlight.decrementAndGet()))
         }
     })
 

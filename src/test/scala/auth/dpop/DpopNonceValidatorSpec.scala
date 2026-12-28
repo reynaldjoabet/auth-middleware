@@ -140,14 +140,14 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
 
   test("garbage and empty values are unacceptable") {
     for {
-      store <- newStore
-      a     <- store.validateNonce(Some("not-a-nonce"))
-      b     <- store.validateNonce(Some(""))
-      c     <- store.validateNonce(Some("x" * 1024))
+      store   <- newStore
+      garbage <- store.validateNonce(Some("not-a-nonce"))
+      empty   <- store.validateNonce(Some(""))
+      tooLong <- store.validateNonce(Some("x" * 1024))
     } yield {
-      assertEquals(a, NonceStatus.Invalid)
-      assertEquals(b, NonceStatus.Invalid)
-      assertEquals(c, NonceStatus.Invalid)
+      assertEquals(garbage, NonceStatus.Invalid)
+      assertEquals(empty, NonceStatus.Invalid)
+      assertEquals(tooLong, NonceStatus.Invalid)
     }
   }
 
@@ -197,9 +197,9 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
 
   test("middleware: proof without a nonce is challenged, retry succeeds") {
     val token = sign(dpopBoundClaims())
-    statelessApp().use { a =>
+    statelessApp().use { app =>
       for {
-        first <- a.run(
+        first <- app.run(
                    dpopRequest(token, dpopProof("GET", accountsUri.renderString, token))
                  )
         _ = assertEquals(first.status, Status.Unauthorized)
@@ -209,7 +209,7 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
             )
         nonce   = nonceOf(first)
         _       = assert(nonce.nonEmpty, "no DPoP-Nonce header issued")
-        second <- a.run(
+        second <- app.run(
                     dpopRequest(
                       token,
                       dpopProof(
@@ -234,19 +234,21 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
       validatorNode <- statelessApp(shared = Some(key))
     } yield (issuerNode, validatorNode)
 
-    nodes.use { case (issuer, a) =>
+    nodes.use { case (issuer, app) =>
       issuer.createNonce.flatMap { nonce =>
-        a.run(
-          dpopRequest(
-            token,
-            dpopProof(
-              "GET",
-              accountsUri.renderString,
+        app
+          .run(
+            dpopRequest(
               token,
-              nonce = Some(nonce.value: String)
+              dpopProof(
+                "GET",
+                accountsUri.renderString,
+                token,
+                nonce = Some(nonce.value: String)
+              )
             )
           )
-        ).map(resp => assertEquals(resp.status, Status.Ok))
+          .map(response => assertEquals(response.status, Status.Ok))
       }
     }
   }

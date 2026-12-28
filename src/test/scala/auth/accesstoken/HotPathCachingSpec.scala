@@ -52,17 +52,17 @@ class HotPathCachingSpec extends CatsEffectSuite {
   private def validator(
       keys: JWKSource[SecurityContext],
       denylist: TokenDenylist[IO] = TokenDenylist.none[IO],
-      cfg: AccessTokenConfig = config
+      settings: AccessTokenConfig = config
   ): AccessTokenValidator[IO] =
-    AccessTokenValidator.withKeySource[IO](cfg, keys, AuthEvents.noop[IO], denylist)
+    AccessTokenValidator.withKeySource[IO](settings, keys, AuthEvents.noop[IO], denylist)
 
   test("a reused token is verified once, then served from the cache") {
-    val keys  = new CountingKeySource
-    val v     = validator(keys)
-    val token = sign(claims())
+    val keys           = new CountingKeySource
+    val tokenValidator = validator(keys)
+    val token          = sign(claims())
     for {
-      first  <- v.validate(token)
-      second <- v.validate(token)
+      first  <- tokenValidator.validate(token)
+      second <- tokenValidator.validate(token)
     } yield {
       assert(first.isRight, first)
       assertEquals(second.map(_.subject), first.map(_.subject))
@@ -71,19 +71,21 @@ class HotPathCachingSpec extends CatsEffectSuite {
   }
 
   test("verifiedTokenCacheMaxEntries = 0 verifies every time") {
-    val keys  = new CountingKeySource
-    val v     = validator(keys, cfg = config.copy(verifiedTokenCacheMaxEntries = 0L))
-    val token = sign(claims())
-    (v.validate(token) *> v.validate(token)).map(_ => assertEquals(keys.calls.get, 2))
+    val keys           = new CountingKeySource
+    val tokenValidator = validator(keys, settings = config.copy(verifiedTokenCacheMaxEntries = 0L))
+    val token          = sign(claims())
+    (tokenValidator.validate(token) *> tokenValidator.validate(token)).map(_ =>
+      assertEquals(keys.calls.get, 2)
+    )
   }
 
   test("a failed verification is never cached") {
-    val keys   = new CountingKeySource
-    val v      = validator(keys)
-    val forged = sign(claims(), key = rogueKey)
+    val keys           = new CountingKeySource
+    val tokenValidator = validator(keys)
+    val forged         = sign(claims(), key = rogueKey)
     for {
-      first  <- v.validate(forged)
-      second <- v.validate(forged)
+      first  <- tokenValidator.validate(forged)
+      second <- tokenValidator.validate(forged)
     } yield {
       assertEquals(first, Left(AuthError.InvalidToken.Rejected))
       assertEquals(second, Left(AuthError.InvalidToken.Rejected))
@@ -92,13 +94,13 @@ class HotPathCachingSpec extends CatsEffectSuite {
   }
 
   test("the denylist still runs on a cache hit: revocation is not bypassed") {
-    val denylist = new MutableDenylist
-    val v        = validator(new CountingKeySource, denylist)
-    val token    = sign(claims(jti = Some("jti-revoke-me")))
+    val denylist       = new MutableDenylist
+    val tokenValidator = validator(new CountingKeySource, denylist)
+    val token          = sign(claims(jti = Some("jti-revoke-me")))
     for {
-      before <- v.validate(token)
+      before <- tokenValidator.validate(token)
       _       = denylist.revoked = Set("jti-revoke-me")
-      after  <- v.validate(token)
+      after  <- tokenValidator.validate(token)
     } yield {
       assert(before.isRight, before)
       assertEquals(after, Left(AuthError.InvalidToken.Revoked))
@@ -119,10 +121,10 @@ class HotPathCachingSpec extends CatsEffectSuite {
     val underlying = new MutableDenylist
     for {
       cached <- TokenDenylist.cached(underlying, ttl = 1.minute, maxEntries = 100L)
-      a      <- cached.isRevoked("jti-1")
-      b      <- cached.isRevoked("jti-1")
+      first  <- cached.isRevoked("jti-1")
+      second <- cached.isRevoked("jti-1")
     } yield {
-      assertEquals((a, b), (false, false))
+      assertEquals((first, second), (false, false))
       assertEquals(underlying.calls.get, 1)
     }
   }

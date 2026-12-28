@@ -58,9 +58,11 @@ object HttpApi {
         isReady.flatMap(ready => if (ready) Ok("ready") else ServiceUnavailable("db unavailable"))
     }
 
-    val secured = authMiddleware(AuthedRoutes.of[AuthContext, F] { case GET -> Root / "me" as ctx =>
-      Ok(s"sub=${ctx.subject}")
-    })
+    val secured = authMiddleware(
+      AuthedRoutes.of[AuthContext, F] { case GET -> Root / "me" as context =>
+        Ok(s"sub=${context.subject}")
+      }
+    )
 
     val routes =
       ErrorMiddleware[F]((request, error) => logUnexpected[F](request, error))(open <+> secured)

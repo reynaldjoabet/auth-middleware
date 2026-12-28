@@ -44,11 +44,11 @@ class AuthTelemetrySpec extends CatsEffectSuite {
         )
         .validate(sign(claims()))
         .map { result =>
-          val ctx = result.fold(
+          val context = result.fold(
             error => fail(s"expected success, got $error"),
             identity
           )
-          assertEquals(ctx.subject.value: String, "user-123")
+          assertEquals(context.subject.value: String, "user-123")
         }
     }
   }
@@ -57,7 +57,7 @@ class AuthTelemetrySpec extends CatsEffectSuite {
     val downSource = new JWKSource[SecurityContext] {
       def get(
           selector: JWKSelector,
-          ctx: SecurityContext
+          context: SecurityContext
       ): java.util.List[JWK] =
         throw new KeySourceException("JWKS endpoint unreachable")
     }

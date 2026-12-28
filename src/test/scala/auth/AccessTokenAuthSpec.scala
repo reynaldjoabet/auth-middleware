@@ -45,12 +45,12 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     )
 
   private val routes: AuthedRoutes[AuthContext, IO] = AuthedRoutes.of {
-    case GET -> Root / "accounts" as ctx => Ok(ctx.subject.value: String)
+    case GET -> Root / "accounts" as context => Ok(context.subject.value: String)
   }
 
   private val paymentRoutes: AuthedRoutes[AuthContext, IO] = AuthedRoutes.of {
-    case POST -> Root / "payments" as ctx =>
-      Ok(s"payment by ${ctx.subject.value: String}")
+    case POST -> Root / "payments" as context =>
+      Ok(s"payment by ${context.subject.value: String}")
   }
 
   private val authMiddleware =
@@ -150,13 +150,13 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
       acr: Option[String],
       authTimeAgo: scala.concurrent.duration.FiniteDuration
   ) = {
-    val b = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
+    val builder = new com.nimbusds.jwt.JWTClaimsSet.Builder(claims())
       .claim(
         "auth_time",
         new java.util.Date(System.currentTimeMillis() - authTimeAgo.toMillis)
       )
-    acr.foreach(b.claim("acr", _))
-    b.build()
+    acr.foreach(builder.claim("acr", _))
+    builder.build()
   }
 
   private def withScope(
@@ -167,18 +167,18 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
       .claim("scope", scope)
       .build()
 
-  private def assertError(resp: org.http4s.Response[IO], code: String): Unit = {
+  private def assertError(response: org.http4s.Response[IO], code: String): Unit = {
     val challenge =
-      resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+      response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
     assert(challenge.contains(s"""error="$code""""), challenge)
   }
 
   // -- tests ---------------------------------------------------------------
 
   test("401 with a bare Bearer challenge when no credentials are sent") {
-    app.run(get("/accounts", None)).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
-      val challenge = resp.headers.get(ci"WWW-Authenticate").map(_.head.value)
+    app.run(get("/accounts", None)).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
+      val challenge = response.headers.get(ci"WWW-Authenticate").map(_.head.value)
       assertEquals(challenge, Some("""Bearer realm="api""""))
     }
   }
@@ -187,18 +187,18 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val req = get("/accounts", None).putHeaders(
       Authorization(BasicCredentials("u", "p"))
     )
-    app.run(req).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app.run(req).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("""error="invalid_token""""), challenge)
     }
   }
 
   test("401 invalid_token for a forged token, without echoing detail") {
-    app.run(get("/accounts", Some(sign(claims(), key = rogueKey)))).flatMap { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
-      resp.as[String].map { body =>
+    app.run(get("/accounts", Some(sign(claims(), key = rogueKey)))).flatMap { response =>
+      assertEquals(response.status, Status.Unauthorized)
+      response.as[String].map { body =>
         assertEquals(
           body,
           """{"error":"invalid_token","error_description":"token signature, type or claims validation failed"}"""
@@ -208,9 +208,9 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   }
 
   test("200 with the authenticated subject for a valid token") {
-    app.run(get("/accounts", Some(sign(claims())))).flatMap { resp =>
-      assertEquals(resp.status, Status.Ok)
-      resp.as[String].assertEquals("user-123")
+    app.run(get("/accounts", Some(sign(claims())))).flatMap { response =>
+      assertEquals(response.status, Status.Ok)
+      response.as[String].assertEquals("user-123")
     }
   }
 
@@ -219,10 +219,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
       .putHeaders(
         Authorization(Credentials.Token(AuthScheme.Bearer, sign(claims())))
       )
-    paymentsApp.run(req).map { resp =>
-      assertEquals(resp.status, Status.Forbidden)
+    paymentsApp.run(req).map { response =>
+      assertEquals(response.status, Status.Forbidden)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("""error="insufficient_scope""""), challenge)
       assert(challenge.contains("""scope="payments:write""""), challenge)
     }
@@ -232,7 +232,7 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val token = sign(claims(scope = Some("payments:write accounts:read")))
     val req   = Request[IO](Method.POST, uri"/payments")
       .putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, token)))
-    paymentsApp.run(req).map(resp => assertEquals(resp.status, Status.Ok))
+    paymentsApp.run(req).map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("requireScopes with no required scopes admits any authenticated token") {
@@ -242,24 +242,24 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
       ).orNotFound
     openApp
       .run(get("/accounts", Some(sign(claims()))))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("200 when the token carries all of several required scopes") {
     val token = sign(claims(scope = Some("accounts:read payments:write")))
     val req   = Request[IO](Method.POST, uri"/payments")
       .putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, token)))
-    multiScopeApp.run(req).map(resp => assertEquals(resp.status, Status.Ok))
+    multiScopeApp.run(req).map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("403 when the token is missing one of several required scopes") {
     val token = sign(claims(scope = Some("payments:write")))
     val req   = Request[IO](Method.POST, uri"/payments")
       .putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, token)))
-    multiScopeApp.run(req).map { resp =>
-      assertEquals(resp.status, Status.Forbidden)
+    multiScopeApp.run(req).map { response =>
+      assertEquals(response.status, Status.Forbidden)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(
         challenge.contains("""scope="accounts:read payments:write""""),
         challenge
@@ -276,10 +276,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
           paymentRoutes
         )
     ).orNotFound
-    customApp.run(payment(sign(claims()))).map { resp =>
-      assertEquals(resp.status, Status.Forbidden)
+    customApp.run(payment(sign(claims()))).map { response =>
+      assertEquals(response.status, Status.Forbidden)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("""realm="bank""""), challenge)
       assert(challenge.contains("""error="insufficient_scope""""), challenge)
     }
@@ -292,10 +292,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
       Method.GET,
       uri"/accounts".withQueryParam("access_token", sign(claims()))
     )
-    app.run(req).map { resp =>
-      assertEquals(resp.status, Status.BadRequest)
+    app.run(req).map { response =>
+      assertEquals(response.status, Status.BadRequest)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("""error="invalid_request""""), challenge)
     }
   }
@@ -309,13 +309,13 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
         org.http4s.Header.Raw(ci"Authorization", s"Bearer ${sign(claims())}")
       )
     )
-    app.run(req).map(resp => assertEquals(resp.status, Status.BadRequest))
+    app.run(req).map(response => assertEquals(response.status, Status.BadRequest))
   }
 
   test("authentication error responses carry Cache-Control: no-store") {
-    app.run(get("/accounts", None)).map { resp =>
+    app.run(get("/accounts", None)).map { response =>
       assertEquals(
-        resp.headers.get(ci"Cache-Control").map(_.head.value),
+        response.headers.get(ci"Cache-Control").map(_.head.value),
         Some("no-store")
       )
     }
@@ -327,7 +327,7 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val downSource = new JWKSource[SecurityContext] {
       def get(
           selector: JWKSelector,
-          ctx: SecurityContext
+          context: SecurityContext
       ): java.util.List[JWK] =
         throw new KeySourceException("JWKS endpoint unreachable")
     }
@@ -339,14 +339,14 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     )
     val downMw  = AccessTokenAuth.middleware(downValidator, AuthEvents.noop[IO])
     val downApp = downMw(routes).orNotFound
-    downApp.run(get("/accounts", Some(sign(claims())))).map { resp =>
-      assertEquals(resp.status, Status.ServiceUnavailable)
+    downApp.run(get("/accounts", Some(sign(claims())))).map { response =>
+      assertEquals(response.status, Status.ServiceUnavailable)
       assertEquals(
-        resp.headers.get(ci"Retry-After").map(_.head.value),
+        response.headers.get(ci"Retry-After").map(_.head.value),
         Some("5")
       )
       assertEquals(
-        resp.headers.get(ci"Cache-Control").map(_.head.value),
+        response.headers.get(ci"Cache-Control").map(_.head.value),
         Some("no-store")
       )
     }
@@ -358,10 +358,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     "requireAcr: 401 insufficient_user_authentication when the token's acr is too weak"
   ) {
     import scala.concurrent.duration.*
-    acrApp.run(payment(sign(acrClaims(None, 1.minute)))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    acrApp.run(payment(sign(acrClaims(None, 1.minute)))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(
         challenge.contains("""error="insufficient_user_authentication""""),
         challenge
@@ -377,7 +377,7 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     import scala.concurrent.duration.*
     acrApp
       .run(payment(sign(acrClaims(Some("urn:openbanking:psd2:sca"), 1.minute))))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test(
@@ -388,10 +388,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
       .run(
         payment(sign(acrClaims(Some("urn:openbanking:psd2:loa1"), 1.minute)))
       )
-      .map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      .map { response =>
+        assertEquals(response.status, Status.Unauthorized)
         val challenge =
-          resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+          response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
         assert(
           challenge.contains("""error="insufficient_user_authentication""""),
           challenge
@@ -408,7 +408,7 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     ).orNotFound
     app
       .run(payment(sign(acrClaims(Some("loa3"), 1.minute))))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test(
@@ -420,10 +420,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
         paymentRoutes
       )
     ).orNotFound
-    app.run(payment(sign(acrClaims(Some("loa0"), 1.minute)))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app.run(payment(sign(acrClaims(Some("loa0"), 1.minute)))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       // declared order (loa3 loa2 loa1), not alphabetical (loa1 loa2 loa3)
       assert(challenge.contains("""acr_values="loa3 loa2 loa1""""), challenge)
     }
@@ -434,10 +434,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val app = authMiddleware(
       AccessTokenAuth.requireAcr[IO](sca, sca)(paymentRoutes)
     ).orNotFound
-    app.run(payment(sign(acrClaims(None, 1.minute)))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app.run(payment(sign(acrClaims(None, 1.minute)))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       // single value: closing quote follows immediately, so it is not repeated
       assert(
         challenge.contains("""acr_values="urn:openbanking:psd2:sca""""),
@@ -451,10 +451,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val app = authMiddleware(
       AccessTokenAuth.requireAcr[IO](sca)(paymentRoutes, realm = "bank")
     ).orNotFound
-    app.run(payment(sign(acrClaims(None, 1.minute)))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app.run(payment(sign(acrClaims(None, 1.minute)))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("""realm="bank""""), challenge)
       assert(
         challenge.contains("""error="insufficient_user_authentication""""),
@@ -471,10 +471,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
       .run(
         payment(sign(acrClaims(Some("urn:openbanking:psd2:sca"), 30.minutes)))
       )
-      .map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      .map { response =>
+        assertEquals(response.status, Status.Unauthorized)
         val challenge =
-          resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+          response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
         assert(challenge.contains("max_age=300"), challenge)
       }
   }
@@ -485,7 +485,7 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     import scala.concurrent.duration.*
     freshAcrApp(MaxAuthAge(300))
       .run(payment(sign(acrClaims(Some("urn:openbanking:psd2:sca"), 1.minute))))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test(
@@ -494,14 +494,14 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     import scala.concurrent.duration.*
     freshApp(MaxAuthAge(300))
       .run(payment(sign(acrClaims(None, 1.minute))))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("requireFreshAuth: 401 with max_age when the token has no auth_time") {
-    freshApp(MaxAuthAge(300)).run(payment(sign(claims()))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    freshApp(MaxAuthAge(300)).run(payment(sign(claims()))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("max_age=300"), challenge)
     }
   }
@@ -513,10 +513,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
         "bank"
       )(paymentRoutes)
     ).orNotFound
-    app.run(payment(sign(claims()))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app.run(payment(sign(claims()))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("""realm="bank""""), challenge)
       assert(challenge.contains("max_age=300"), challenge)
     }
@@ -533,10 +533,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     ).orNotFound
     app
       .run(payment(sign(acrClaims(Some("urn:openbanking:psd2:sca"), 1.minute))))
-      .map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
+      .map { response =>
+        assertEquals(response.status, Status.Unauthorized)
         val challenge =
-          resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+          response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
         assert(challenge.contains("max_age=0"), challenge)
       }
   }
@@ -547,10 +547,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     import scala.concurrent.duration.*
     val app =
       authMiddleware(AccessTokenAuth.requireMfa[IO]()(paymentRoutes)).orNotFound
-    app.run(payment(sign(acrClaims(None, 1.minute)))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app.run(payment(sign(acrClaims(None, 1.minute)))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(
         challenge.contains("""error="insufficient_user_authentication""""),
         challenge
@@ -565,10 +565,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     import scala.concurrent.duration.*
     val app =
       authMiddleware(AccessTokenAuth.requireMfa[IO]()(paymentRoutes)).orNotFound
-    app.run(payment(sign(acrClaims(Some("acr3"), 30.minutes)))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    app.run(payment(sign(acrClaims(Some("acr3"), 30.minutes)))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(challenge.contains("max_age=300"), challenge)
     }
   }
@@ -581,7 +581,7 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
       authMiddleware(AccessTokenAuth.requireMfa[IO]()(paymentRoutes)).orNotFound
     app
       .run(payment(sign(acrClaims(Some("acr3"), 1.minute))))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("requireMfa: honors a custom mfaAcr and maxAge") {
@@ -613,14 +613,14 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   test("requireUser admits a user-delegated token (sub != client_id)") {
     userApp
       .run(get("/accounts", Some(sign(claims()))))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("requireUser rejects an M2M token (sub == client_id)") {
-    userApp.run(get("/accounts", Some(sign(claims(sub = "mobile-app"))))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
+    userApp.run(get("/accounts", Some(sign(claims(sub = "mobile-app"))))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
       val challenge =
-        resp.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
+        response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
       assert(
         challenge.contains("""error="insufficient_user_authentication""""),
         challenge
@@ -653,7 +653,7 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   test("scopes+user: a user token carrying the scope passes both gates") {
     scopeThenUser
       .run(get("/accounts", Some(sign(claims()))))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test(
@@ -661,9 +661,9 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   ) {
     scopeThenUser
       .run(get("/accounts", Some(sign(claims(scope = Some("payments:read"))))))
-      .map { resp =>
-        assertEquals(resp.status, Status.Forbidden)
-        assertError(resp, "insufficient_scope")
+      .map { response =>
+        assertEquals(response.status, Status.Forbidden)
+        assertError(response, "insufficient_scope")
       }
   }
 
@@ -672,9 +672,9 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   ) {
     scopeThenUser
       .run(get("/accounts", Some(sign(claims(sub = "mobile-app")))))
-      .map { resp =>
-        assertEquals(resp.status, Status.Unauthorized)
-        assertError(resp, "insufficient_user_authentication")
+      .map { response =>
+        assertEquals(response.status, Status.Unauthorized)
+        assertError(response, "insufficient_user_authentication")
       }
   }
 
@@ -684,9 +684,9 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val token = sign(
       claims(sub = "mobile-app", scope = Some("payments:read"))
     ) // M2M AND missing scope
-    scopeThenUser.run(get("/accounts", Some(token))).map { resp =>
-      assertEquals(resp.status, Status.Forbidden)
-      assertError(resp, "insufficient_scope")
+    scopeThenUser.run(get("/accounts", Some(token))).map { response =>
+      assertEquals(response.status, Status.Forbidden)
+      assertError(response, "insufficient_scope")
     }
   }
 
@@ -694,9 +694,9 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     "gate order decides the reported error: user-outer -> 401 for the same token"
   ) {
     val token = sign(claims(sub = "mobile-app", scope = Some("payments:read")))
-    userThenScope.run(get("/accounts", Some(token))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
-      assertError(resp, "insufficient_user_authentication")
+    userThenScope.run(get("/accounts", Some(token))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
+      assertError(response, "insufficient_user_authentication")
     }
   }
 
@@ -705,24 +705,24 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val token = sign(acrClaims(Some("urn:openbanking:psd2:sca"), 1.minute))
     fullStack
       .run(get("/accounts", Some(token)))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test(
     "scopes+user+acr: scope and user ok but no acr -> 401 insufficient_user_authentication"
   ) {
-    fullStack.run(get("/accounts", Some(sign(claims())))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
-      assertError(resp, "insufficient_user_authentication")
+    fullStack.run(get("/accounts", Some(sign(claims())))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
+      assertError(response, "insufficient_user_authentication")
     }
   }
 
   test("scopes+user+acr: missing the scope -> 403 from the outer gate") {
     fullStack
       .run(get("/accounts", Some(sign(claims(scope = Some("payments:read"))))))
-      .map { resp =>
-        assertEquals(resp.status, Status.Forbidden)
-        assertError(resp, "insufficient_scope")
+      .map { response =>
+        assertEquals(response.status, Status.Forbidden)
+        assertError(response, "insufficient_scope")
       }
   }
 
@@ -731,9 +731,9 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val token = sign(
       acrClaims(Some("urn:openbanking:psd2:loa1"), 1.minute)
     ) // user + scope, wrong acr
-    fullStack.run(get("/accounts", Some(token))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
-      assertError(resp, "insufficient_user_authentication")
+    fullStack.run(get("/accounts", Some(token))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
+      assertError(response, "insufficient_user_authentication")
     }
   }
 
@@ -742,7 +742,7 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     val token = sign(acrClaims(Some("urn:openbanking:psd2:sca"), 1.minute))
     scopeThenAcr
       .run(get("/accounts", Some(token)))
-      .map(resp => assertEquals(resp.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test(
@@ -750,9 +750,9 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   ) {
     import scala.concurrent.duration.*
     val token = sign(acrClaims(Some("urn:openbanking:psd2:loa1"), 1.minute))
-    scopeThenAcr.run(get("/accounts", Some(token))).map { resp =>
-      assertEquals(resp.status, Status.Unauthorized)
-      assertError(resp, "insufficient_user_authentication")
+    scopeThenAcr.run(get("/accounts", Some(token))).map { response =>
+      assertEquals(response.status, Status.Unauthorized)
+      assertError(response, "insufficient_user_authentication")
     }
   }
 
@@ -766,9 +766,9 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
         "payments:read"
       )
     )
-    scopeThenAcr.run(get("/accounts", Some(token))).map { resp =>
-      assertEquals(resp.status, Status.Forbidden)
-      assertError(resp, "insufficient_scope")
+    scopeThenAcr.run(get("/accounts", Some(token))).map { response =>
+      assertEquals(response.status, Status.Forbidden)
+      assertError(response, "insufficient_scope")
     }
   }
 

@@ -20,7 +20,7 @@ class IntrospectionCoalescingSpec extends CatsEffectSuite {
 
   import TokenIntrospection.{IntrospectionConfig, Result}
 
-  private val cfg = IntrospectionConfig(
+  private val config = IntrospectionConfig(
     endpoint = uri"https://as.test.example/introspect",
     clientId = "rs-client",
     clientSecret = "s3cret"
@@ -35,7 +35,7 @@ class IntrospectionCoalescingSpec extends CatsEffectSuite {
   test("concurrent misses for one token share a single introspection call") {
     for {
       calls         <- Ref.of[IO, Int](0)
-      introspection <- TokenIntrospection.http4s[IO](cfg, slowAs(calls, active))
+      introspection <- TokenIntrospection.http4s[IO](config, slowAs(calls, active))
       results       <- List.fill(50)("the-token").parTraverse(introspection.check)
       n             <- calls.get
     } yield {
@@ -47,7 +47,7 @@ class IntrospectionCoalescingSpec extends CatsEffectSuite {
   test("distinct tokens are not coalesced") {
     for {
       calls         <- Ref.of[IO, Int](0)
-      introspection <- TokenIntrospection.http4s[IO](cfg, slowAs(calls, active))
+      introspection <- TokenIntrospection.http4s[IO](config, slowAs(calls, active))
       _             <- List("a", "b", "c").parTraverse(introspection.check)
       n             <- calls.get
     } yield assertEquals(n, 3)
@@ -57,7 +57,7 @@ class IntrospectionCoalescingSpec extends CatsEffectSuite {
     val down = IO.pure(Response[IO](Status.BadGateway))
     for {
       calls         <- Ref.of[IO, Int](0)
-      introspection <- TokenIntrospection.http4s[IO](cfg, slowAs(calls, down))
+      introspection <- TokenIntrospection.http4s[IO](config, slowAs(calls, down))
       burst         <- List.fill(10)("t").parTraverse(introspection.check)
       afterBurst    <- calls.get
       _             <- introspection.check("t")

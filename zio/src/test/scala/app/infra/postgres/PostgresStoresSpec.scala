@@ -48,9 +48,9 @@ object PostgresStoresSpec extends ZIOSpecDefault {
     },
     test("the stores sweep by themselves while they are open") {
       for {
-        db   <- TestServers.database()
-        _    <- PostgresStores.scoped(db, settings)
-        pool <- PostgresPool.scoped(db, "test", 1, 5.seconds)
+        database   <- TestServers.database()
+        _    <- PostgresStores.scoped(database, settings)
+        pool <- PostgresPool.scoped(database, "test", 1, 5.seconds)
         _    <- pool.run(
                sql"""INSERT INTO auth.dpop_nonces (nonce, expires_at)
                      VALUES ('old', now() - interval '1 second')""".update.run()
@@ -65,8 +65,8 @@ object PostgresStoresSpec extends ZIOSpecDefault {
     },
     test("refuses to start on a database without the tables, and names them") {
       for {
-        db     <- TestServers.database(migrated = false)
-        failed <- ZIO.scoped(PostgresStores.scoped(db, settings)).flip
+        database     <- TestServers.database(migrated = false)
+        failed <- ZIO.scoped(PostgresStores.scoped(database, settings)).flip
       } yield assertTrue(failed.getMessage.contains("auth.dpop_spent_jtis"))
     },
     test("with every connection busy, a call fails at its deadline instead of waiting") {

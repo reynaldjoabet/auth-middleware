@@ -129,12 +129,12 @@ object DpopProofValidator {
   ) extends DpopProofValidator[F] {
 
     private val processor: DefaultJWTProcessor[SecurityContext] = {
-      val p = new DefaultJWTProcessor[SecurityContext]()
+      val processor = new DefaultJWTProcessor[SecurityContext]()
       // DPoP proofs must have typ: dpop+jwt (RFC 9449 §4.1)
-      p.setJWSTypeVerifier(
+      processor.setJWSTypeVerifier(
         new DefaultJOSEObjectTypeVerifier[SecurityContext](JoseTypeDpopJwt)
       )
-      p.setJWSKeySelector(keySelector)
+      processor.setJWSKeySelector(keySelector)
       // DPoP proofs require: iat (freshness), jti (replay prevention).
       // ath, htm, htu values are checked against the request by
       // DpopVerifier.verifyBinding, not here.
@@ -145,8 +145,8 @@ object DpopProofValidator {
         null                      // no prohibited claims
       )
       claimsVerifier.setMaxClockSkew(config.clockSkew.toSeconds.toInt)
-      p.setJWTClaimsSetVerifier(claimsVerifier)
-      p
+      processor.setJWTClaimsSetVerifier(claimsVerifier)
+      processor
     }
 
     def validate(proof: String): F[Either[AuthError, JWTClaimsSet]] =

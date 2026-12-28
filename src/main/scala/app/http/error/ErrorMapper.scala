@@ -11,11 +11,11 @@ import org.http4s.headers.`Content-Type`
   */
 object ErrorMapper {
 
-  def toResponse[F[_], E: ToProblemDetails](e: E): Response[F] = {
+  def toResponse[F[_], E: ToProblemDetails](error: E): Response[F] = {
     given EntityEncoder[F, ProblemDetails] = jsonEncoderOf
-    val p                                  = e.toProblemDetails
-    Response[F](Status.fromInt(p.status).getOrElse(Status.InternalServerError))
-      .withEntity(p)
+    val problem                            = error.toProblemDetails
+    Response[F](Status.fromInt(problem.status).getOrElse(Status.InternalServerError))
+      .withEntity(problem)
       .withContentType(`Content-Type`(ProblemDetails.MediaTypeProblemJson))
   }
 

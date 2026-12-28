@@ -98,7 +98,7 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
   }
 
   private def introspection(
-      as: FakeAs,
+      authServer: FakeAs,
       privateKey: Boolean = false,
       signed: Boolean = false
   ): IO[TokenIntrospection[IO]] =
@@ -116,7 +116,7 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
           JwtIntrospectionResponse(Issuer, Set("https://api.test.example"), asKeys)
         )
       ),
-      as.client
+      authServer.client
     )
 
   private def payload(jwt: String): Json =
@@ -129,41 +129,41 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
   // --- RFC 7523 / RFC 10070: private_key_jwt -----------------------------------
 
   test("private_key_jwt sends a signed assertion instead of a client secret") {
-    val as = new FakeAs(plainActive, "application/json")
-    introspection(as, privateKey = true).flatMap(_.check("tok")).map { result =>
+    val authServer = new FakeAs(plainActive, "application/json")
+    introspection(authServer, privateKey = true).flatMap(_.check("tok")).map { result =>
       assertEquals(result, TokenIntrospection.Result.Active)
-      assertEquals(as.header("Authorization"), None, "no client secret in a Basic header")
-      assertEquals(as.form.get("client_id"), Some(ClientId))
-      assertEquals(as.form.get("client_assertion_type"), Some(PrivateKeyJwt.AssertionType))
-      assertEquals(as.form.get("token"), Some("tok"))
+      assertEquals(authServer.header("Authorization"), None, "no client secret in a Basic header")
+      assertEquals(authServer.form.get("client_id"), Some(ClientId))
+      assertEquals(authServer.form.get("client_assertion_type"), Some(PrivateKeyJwt.AssertionType))
+      assertEquals(authServer.form.get("token"), Some("tok"))
     }
   }
 
   test("the assertion: signed by our key, typed, iss = sub = client_id, aud the issuer alone (RFC 10070)") {
-    val as = new FakeAs(plainActive, "application/json")
-    introspection(as, privateKey = true).flatMap(_.check("tok")).map { _ =>
-      val raw = as.form("client_assertion")
+    val authServer = new FakeAs(plainActive, "application/json")
+    introspection(authServer, privateKey = true).flatMap(_.check("tok")).map { _ =>
+      val raw = authServer.form("client_assertion")
       val jwt = SignedJWT.parse(raw)
       assert(jwt.verify(new ECDSAVerifier(rsKey.toECPublicKey)), "signature by the registered key")
       assertEquals(jwt.getHeader.getType.getType, "client-authentication+jwt")
       assertEquals(jwt.getHeader.getAlgorithm, JWSAlgorithm.ES256)
-      val c = jwt.getJWTClaimsSet
-      assertEquals(c.getIssuer, ClientId)
-      assertEquals(c.getSubject, ClientId)
+      val claims = jwt.getJWTClaimsSet
+      assertEquals(claims.getIssuer, ClientId)
+      assertEquals(claims.getSubject, ClientId)
       // The sole audience value, as a string: never an array, never the endpoint URL.
       assertEquals(payload(raw).hcursor.downField("aud").focus, Some(Json.fromString(Issuer)))
-      assert(Option(c.getJWTID).exists(_.nonEmpty))
-      val lifetime = c.getExpirationTime.getTime - c.getIssueTime.getTime
+      assert(Option(claims.getJWTID).exists(_.nonEmpty))
+      val lifetime = claims.getExpirationTime.getTime - claims.getIssueTime.getTime
       assert(lifetime > 0 && lifetime <= 60_000, s"lifetime $lifetime ms")
     }
   }
 
   test("every request gets a fresh assertion: a new jti each time") {
-    val as = new FakeAs(plainActive, "application/json")
-    introspection(as, privateKey = true).flatMap { i =>
+    val authServer = new FakeAs(plainActive, "application/json")
+    introspection(authServer, privateKey = true).flatMap { client =>
       (
-        i.check("a") *> IO(as.form("client_assertion")),
-        i.check("b") *> IO(as.form("client_assertion"))
+        client.check("a") *> IO(authServer.form("client_assertion")),
+        client.check("b") *> IO(authServer.form("client_assertion"))
       )
         .mapN((first, second) =>
           assertNotEquals(
@@ -192,11 +192,11 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
   // --- RFC 9701: signed responses ----------------------------------------------
 
   test("a signed response is asked for, and a verified one is believed") {
-    val as = new FakeAs(signedResponse(active = true), JwtIntrospectionResponse.MediaType)
+    val authServer = new FakeAs(signedResponse(active = true), JwtIntrospectionResponse.MediaType)
     for {
-      i        <- introspection(as, signed = true)
-      active   <- i.check("tok")
-      _         = assertEquals(as.header("Accept"), Some(JwtIntrospectionResponse.MediaType))
+      client   <- introspection(authServer, signed = true)
+      active   <- client.check("tok")
+      _         = assertEquals(authServer.header("Accept"), Some(JwtIntrospectionResponse.MediaType))
       _         = assertEquals(active, TokenIntrospection.Result.Active)
       inactive <- introspection(
                     new FakeAs(signedResponse(active = false), JwtIntrospectionResponse.MediaType),

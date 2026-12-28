@@ -42,11 +42,11 @@ class ValidationBench {
   def setup(): Unit = {
     val keyMaterial: (JWK, JWSSigner, JWSAlgorithm) = alg match {
       case "ES256" =>
-        val k = new ECKeyGenerator(Curve.P_256).keyID("k").generate()
-        (k.toPublicJWK, new ECDSASigner(k), JWSAlgorithm.ES256)
+        val key = new ECKeyGenerator(Curve.P_256).keyID("k").generate()
+        (key.toPublicJWK, new ECDSASigner(key), JWSAlgorithm.ES256)
       case _ =>
-        val k = new RSAKeyGenerator(2048).keyID("k").generate()
-        (k.toPublicJWK, new RSASSASigner(k), JWSAlgorithm.RS256)
+        val key = new RSAKeyGenerator(2048).keyID("k").generate()
+        (key.toPublicJWK, new RSASSASigner(key), JWSAlgorithm.RS256)
     }
     val (jwk, signer, jwsAlg) = keyMaterial
     val now                   = System.currentTimeMillis()
@@ -73,8 +73,8 @@ class ValidationBench {
       "https://api.bench",
       URI.create("https://as.bench/jwks")
     )
-    def build(cfg: AccessTokenConfig) =
-      AccessTokenValidator.withKeySource[IO](cfg, keys, AuthEvents.noop[IO], TokenDenylist.none[IO])
+    def build(config: AccessTokenConfig) =
+      AccessTokenValidator.withKeySource[IO](config, keys, AuthEvents.noop[IO], TokenDenylist.none[IO])
     uncached = build(config.copy(verifiedTokenCacheMaxEntries = 0L))
     cached = build(config)
   }

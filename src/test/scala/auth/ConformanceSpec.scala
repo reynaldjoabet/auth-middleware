@@ -23,10 +23,10 @@ class ConformanceSpec extends FunSuite {
 
   import TestTokens.*
 
-  private def app(c: Conformance.Case): Resource[IO, HttpApp[IO]] = {
+  private def app(testCase: Conformance.Case): Resource[IO, HttpApp[IO]] = {
     val denylist = new TokenDenylist[IO] {
       def isRevoked(tokenId: String): IO[Boolean] =
-        IO(Conformance.isRevoked(c.denylist, tokenId)).flatMap(IO.fromEither)
+        IO(Conformance.isRevoked(testCase.denylist, tokenId)).flatMap(IO.fromEither)
     }
     val nonces = new DpopNonceValidator[IO] {
       def createNonce: IO[DpopNonce]                                          = IO.realTimeInstant.map(Conformance.nonces.create)
@@ -40,8 +40,8 @@ class ConformanceSpec extends FunSuite {
       .default[IO](
         DpopConfig(),
         AuthEvents.noop[IO],
-        dpopNonceValidator = Option.when(c.setup.nonces)(nonces),
-        jtiStore = Option.when(c.spentProofs == Conformance.SpentProofs.Down)(unavailable)
+        dpopNonceValidator = Option.when(testCase.setup.nonces)(nonces),
+        jtiStore = Option.when(testCase.spentProofs == Conformance.SpentProofs.Down)(unavailable)
       )
       .map { verifier =>
         AccessTokenAuth
@@ -50,24 +50,24 @@ class ConformanceSpec extends FunSuite {
               .withKeySource[IO](config, keySource, AuthEvents.noop[IO], denylist),
             AuthEvents.noop[IO],
             realm = Conformance.Realm,
-            senderConstraint = c.setup.policy,
-            dpopVerifier = Option.when(c.setup.dpop)(verifier),
-            clientCertificates = Option.when(c.setup.certificates)(
+            senderConstraint = testCase.setup.policy,
+            dpopVerifier = Option.when(testCase.setup.dpop)(verifier),
+            clientCertificates = Option.when(testCase.setup.certificates)(
               ClientCertificates.fromForwardedHeader[IO](Conformance.proxies)
             )
-          )(AuthedRoutes.of[AuthContext, IO] { case GET -> Root / "me" as ctx =>
-            Ok(Conformance.body(ctx))
+          )(AuthedRoutes.of[AuthContext, IO] { case GET -> Root / "me" as context =>
+            Ok(Conformance.body(context))
           })
           .orNotFound
       }
   }
 
-  private def request(c: Conformance.Case): Request[IO] = {
+  private def request(testCase: Conformance.Case): Request[IO] = {
     val headers =
-      c.authorization.map("Authorization" -> _) ++ c.proofs().map("DPoP" -> _) ++
-        c.certificate.map(Conformance.CertificateHeader -> _) :+ ("Host" -> Conformance.Host)
-    val peer = IpAddress.fromString(c.peer).getOrElse(fail(c.peer))
-    Request[IO](Method.GET, Uri.unsafeFromString(c.target))
+      testCase.authorization.map("Authorization" -> _) ++ testCase.proofs().map("DPoP" -> _) ++
+        testCase.certificate.map(Conformance.CertificateHeader -> _) :+ ("Host" -> Conformance.Host)
+    val peer = IpAddress.fromString(testCase.peer).getOrElse(fail(testCase.peer))
+    Request[IO](Method.GET, Uri.unsafeFromString(testCase.target))
       .withHeaders(Headers(headers.map((name, value) => Header.Raw(CIString(name), value))))
       .withAttribute(
         Request.Keys.ConnectionInfo,
@@ -79,9 +79,9 @@ class ConformanceSpec extends FunSuite {
       )
   }
 
-  private def seen(c: Conformance.Case): Conformance.Seen =
-    app(c)
-      .use(running => running.run(request(c)).replicateA(c.sent).map(_.last))
+  private def seen(testCase: Conformance.Case): Conformance.Seen =
+    app(testCase)
+      .use(running => running.run(request(testCase)).replicateA(testCase.sent).map(_.last))
       .flatMap(response =>
         response
           .as[String]

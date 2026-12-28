@@ -23,26 +23,26 @@ object Database {
       )
 
   def pool[F[_]](
-      cfg: DbConfig
+      config: DbConfig
   )(using F: Sync[F]): Resource[F, HikariDataSource] =
     Resource.fromAutoCloseable(
       F.blocking {
-        val hc = new HikariConfig()
-        hc.setPoolName("auth-pool")
-        hc.setJdbcUrl(cfg.jdbcUrl)
-        hc.setUsername(cfg.user)
-        hc.setPassword(cfg.password.value)
-        hc.setMaximumPoolSize(cfg.maxPoolSize)
-        hc.setMinimumIdle(cfg.maxPoolSize)
-        hc.setConnectionTimeout(cfg.connectTimeout.toMillis)
-        hc.setMaxLifetime(cfg.maxLifetime.toMillis)
-        hc.setLeakDetectionThreshold(cfg.leakDetectionThreshold.toMillis)
-        hc.setKeepaliveTime(120_000L)
+        val poolConfig = new HikariConfig()
+        poolConfig.setPoolName("auth-pool")
+        poolConfig.setJdbcUrl(config.jdbcUrl)
+        poolConfig.setUsername(config.user)
+        poolConfig.setPassword(config.password.value)
+        poolConfig.setMaximumPoolSize(config.maxPoolSize)
+        poolConfig.setMinimumIdle(config.maxPoolSize)
+        poolConfig.setConnectionTimeout(config.connectTimeout.toMillis)
+        poolConfig.setMaxLifetime(config.maxLifetime.toMillis)
+        poolConfig.setLeakDetectionThreshold(config.leakDetectionThreshold.toMillis)
+        poolConfig.setKeepaliveTime(120_000L)
         // An ALTER TABLE that waits for a long query makes every later query on
         // that table wait behind it. Give up instead: a migration that can't get
         // its lock fails the boot, and the restart tries again.
-        hc.setConnectionInitSql("SET lock_timeout = '5s'")
-        new HikariDataSource(hc)
+        poolConfig.setConnectionInitSql("SET lock_timeout = '5s'")
+        new HikariDataSource(poolConfig)
       }
     )
 
@@ -62,10 +62,10 @@ object Database {
     *   steady state or a genuinely empty database silently comes up empty.
     */
   def migrate[F[_]](
-      ds: HikariDataSource,
+      dataSource: HikariDataSource,
       baselineOnMigrate: Boolean = false
   )(using F: Sync[F]): F[Unit] =
-    F.blocking(flyway(ds, baselineOnMigrate).migrate())
+    F.blocking(flyway(dataSource, baselineOnMigrate).migrate())
       .flatMap(result =>
         F.delay(
           log.info(
@@ -85,16 +85,16 @@ object Database {
     * A schema *newer* than this build passes. During a rollout the old version runs on the new
     * schema, and a rollback has to be able to start on it.
     */
-  def verifyMigrated[F[_]](ds: HikariDataSource)(using F: Sync[F]): F[Unit] =
-    F.blocking(flyway(ds, baselineOnMigrate = false).info().pending().toList).flatMap {
+  def verifyMigrated[F[_]](dataSource: HikariDataSource)(using F: Sync[F]): F[Unit] =
+    F.blocking(flyway(dataSource, baselineOnMigrate = false).info().pending().toList).flatMap {
       case Nil     => F.unit
       case missing => F.raiseError(SchemaBehind(missing.map(_.getScript)))
     }
 
-  private def flyway(ds: HikariDataSource, baselineOnMigrate: Boolean): Flyway =
+  private def flyway(dataSource: HikariDataSource, baselineOnMigrate: Boolean): Flyway =
     Flyway
       .configure(getClass.getClassLoader)
-      .dataSource(ds)
+      .dataSource(dataSource)
       .locations("classpath:db/migration")
       // Pin where the history table lives. Left to the connection's
       // search_path ("$user", public), it moves: V1 creates schema `auth`,
@@ -118,11 +118,11 @@ object Database {
   /**
     * Readiness probe: borrow a connection and validate it, never throwing.
     */
-  def ping[F[_]](ds: HikariDataSource)(using F: Sync[F]): F[Boolean] =
+  def ping[F[_]](dataSource: HikariDataSource)(using F: Sync[F]): F[Boolean] =
     F.blocking {
-      val c = ds.getConnection
-      try c.isValid(2)
-      finally c.close()
+      val connection = dataSource.getConnection
+      try connection.isValid(2)
+      finally connection.close()
     }.handleError(_ => false)
 
 }

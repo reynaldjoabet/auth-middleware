@@ -8,7 +8,7 @@ import app.infra.SharedStores
 import auth.accesstoken.{AccessTokenConfig, TokenVerification}
 import auth.dpop.*
 import auth.mtls.ClientCertificates
-import auth.revocation.{IntrospectionExchange, JwtIntrospectionResponse, TokenIntrospection}
+import auth.revocation.{IntrospectionExchange, JwtIntrospectionConfig, TokenIntrospection}
 import com.nimbusds.jose.jwk.source.JWKSource
 import com.nimbusds.jose.proc.SecurityContext
 import io.opentelemetry.api.OpenTelemetry as OpenTelemetryApi
@@ -169,7 +169,7 @@ object Main extends ZIOAppDefault {
         ZIO.fromEither(auth.introspection.endpointAndClient(auth.issuer)).mapError(new Exception(_))
       made <- ZIO.foreach(server) { (endpoint, introspectionClient) =>
                 val signedAnswers = Option.when(auth.introspection.jwtResponse)(
-                  JwtIntrospectionResponse(auth.issuer.value, Set(auth.audience), keySource)
+                  JwtIntrospectionConfig(auth.issuer.value, Set(auth.audience), keySource)
                 )
                 for {
                   url        <- ZIO.fromEither(URL.decode(endpoint))

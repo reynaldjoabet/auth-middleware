@@ -71,7 +71,7 @@ object TokenIntrospection {
       requestTimeout: FiniteDuration = 2.seconds,
       cacheMaxEntries: Long = 100_000L,
       privateKeyJwt: Option[PrivateKeyJwt] = None,
-      jwtResponse: Option[JwtIntrospectionResponse] = None
+      jwtResponse: Option[JwtIntrospectionConfig] = None
   ) {
 
     require(

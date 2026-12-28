@@ -7,12 +7,12 @@ import io.github.iltotore.iron.constraint.numeric.*
 import io.github.iltotore.iron.constraint.string.*
 
 // Issuer must reject query AND fragment
-type IssuerUri = Match["^https://[^?#\\s]+$"]
+type IssuerText = Match["^https://[^?#\\s]+$"]
 // Endpoints + redirect_uri MAY carry a query; must not carry a fragment.
 type HttpsUriNoFragment = Match["^https://[^#\\s]+$"]
 
 // DPoP htu has neither query nor fragment (RFC 9449 §4.3).
-type HtuUri = Match["^https://[^?#\\s]+$"]
+type HtuText = Match["^https://[^?#\\s]+$"]
 
 type NonBlank =
   Match["^\\S(?:.*\\S)?$"] // non-empty, no leading/trailing whitespace
@@ -20,7 +20,7 @@ type NonBlank =
 // Client-controlled charset for values YOU mint. For values you RECEIVE
 // from third parties, prefer the wider RFC grammars below.
 
-type ClientIdentifier   = Match["^[A-Za-z0-9._~:/-]{1,128}$"]
+type ClientIdText   = Match["^[A-Za-z0-9._~:/-]{1,128}$"]
 type Base64UrlNoPadding = Match["^[A-Za-z0-9_-]+$"]
 // SHA-256 base64url is exactly 43 chars (cnf.jkt, cnf.x5t#S256, ath).
 type Base64UrlSHA256 = Match["^[A-Za-z0-9_-]{43}$"]
@@ -64,7 +64,7 @@ type NonEmptyList[A] = List[A] :| MinLength[1]
 type NonEmptySet[A]  = Set[A] :| MinLength[1]
 
 type Issuer = Issuer.T
-object Issuer extends RefinedType[String, IssuerUri]
+object Issuer extends RefinedType[String, IssuerText]
 
 type AuthorizationEndpoint = AuthorizationEndpoint.T
 object AuthorizationEndpoint extends RefinedType[String, HttpsUriNoFragment]
@@ -82,7 +82,7 @@ object RedirectUri
     ] // OK: query allowed, fragment forbidden
 
 type ClientId = ClientId.T
-object ClientId extends RefinedType[String, ClientIdentifier]
+object ClientId extends RefinedType[String, ClientIdText]
 type Subject = Subject.T
 object Subject
     extends RefinedType[
@@ -175,7 +175,7 @@ type ResourceIndicator = ResourceIndicator.T
 object ResourceIndicator extends RefinedType[String, HttpsUriNoFragment]
 
 type Htu = Htu.T // distinct from resource indicator
-object Htu extends RefinedType[String, HtuUri]
+object Htu extends RefinedType[String, HtuText]
 
 // RFC 9449 §8-9 DPoP-Nonce: an opaque, resource-server-minted value the client
 // must echo in its proof's `nonce` claim. Base64url, bounded for DoS safety.

@@ -113,7 +113,7 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
         requestTimeout = 10.seconds,
         privateKeyJwt = Option.when(privateKey)(PrivateKeyJwt(rsKey, Issuer)),
         jwtResponse = Option.when(signed)(
-          JwtIntrospectionResponse(Issuer, Set("https://api.test.example"), asKeys)
+          JwtIntrospectionConfig(Issuer, Set("https://api.test.example"), asKeys)
         )
       ),
       authServer.client
@@ -196,14 +196,14 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
   // --- RFC 9701: signed responses ----------------------------------------------
 
   test("a signed response is asked for, and a verified one is believed") {
-    val authServer = new FakeAs(signedResponse(active = true), JwtIntrospectionResponse.MediaType)
+    val authServer = new FakeAs(signedResponse(active = true), JwtIntrospectionConfig.MediaType)
     for {
       client   <- introspection(authServer, signed = true)
       active   <- client.check("tok")
-      _         = assertEquals(authServer.header("Accept"), Some(JwtIntrospectionResponse.MediaType))
+      _         = assertEquals(authServer.header("Accept"), Some(JwtIntrospectionConfig.MediaType))
       _         = assertEquals(active, TokenIntrospection.Result.Active)
       inactive <- introspection(
-                    new FakeAs(signedResponse(active = false), JwtIntrospectionResponse.MediaType),
+                    new FakeAs(signedResponse(active = false), JwtIntrospectionConfig.MediaType),
                     signed = true
                   )
                     .flatMap(_.check("tok"))
@@ -214,7 +214,7 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
     introspection(
       new FakeAs(
         signedResponse(active = true, aud = "https://api.test.example"),
-        JwtIntrospectionResponse.MediaType
+        JwtIntrospectionConfig.MediaType
       ),
       signed = true
     )
@@ -239,7 +239,7 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
     )
     cases
       .traverse { (name, body) =>
-        introspection(new FakeAs(body, JwtIntrospectionResponse.MediaType), signed = true)
+        introspection(new FakeAs(body, JwtIntrospectionConfig.MediaType), signed = true)
           .flatMap(_.check("tok"))
           .map(name -> _)
       }

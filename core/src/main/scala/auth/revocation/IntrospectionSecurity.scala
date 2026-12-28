@@ -143,7 +143,7 @@ object PrivateKeyJwt {
   * @param keySource
   *   the authorization server's signing keys, usually the same JWK set as for access tokens
   */
-final case class JwtIntrospectionResponse(
+final case class JwtIntrospectionConfig(
     issuer: String,
     audiences: Set[String],
     keySource: JWKSource[SecurityContext],
@@ -179,11 +179,11 @@ final case class JwtIntrospectionResponse(
   private def processor(clientId: String): DefaultJWTProcessor[SecurityContext] = {
     val processor = new DefaultJWTProcessor[SecurityContext]()
     processor.setJWSTypeVerifier(
-      TokenVerification.typeVerifier(Set(JwtIntrospectionResponse.TokenType))
+      TokenVerification.typeVerifier(Set(JwtIntrospectionConfig.TokenType))
     )
     processor.setJWSKeySelector(
       new JWSVerificationKeySelector[SecurityContext](
-        JwtIntrospectionResponse.Algorithms.asJava,
+        JwtIntrospectionConfig.Algorithms.asJava,
         keySource
       )
     )
@@ -200,7 +200,7 @@ final case class JwtIntrospectionResponse(
 
 }
 
-object JwtIntrospectionResponse {
+object JwtIntrospectionConfig {
 
   /**
     * RFC 9701 §10.3: the media type of the response, and (without `application/`) its JWT `typ`.

@@ -58,7 +58,7 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
                 url / "introspect",
                 new IntrospectionExchange(
                   introspectionClient,
-                  Option.when(signed)(JwtIntrospectionResponse(issuer, Set(audience), keySource))
+                  Option.when(signed)(JwtIntrospectionConfig(issuer, Set(audience), keySource))
                 ),
                 cacheTtl
               )

@@ -47,7 +47,7 @@ enum IntrospectionClient {
   */
 final class IntrospectionExchange(
     client: IntrospectionClient,
-    signedAnswers: Option[JwtIntrospectionResponse]
+    signedAnswers: Option[JwtIntrospectionConfig]
 ) {
 
   /**
@@ -70,7 +70,7 @@ final class IntrospectionExchange(
       case IntrospectionClient.SignedAssertion(_, _) => Nil
     }
     val accept =
-      if (signedAnswers.isDefined) JwtIntrospectionResponse.MediaType else "application/json"
+      if (signedAnswers.isDefined) JwtIntrospectionConfig.MediaType else "application/json"
     ("Accept" -> accept) :: authorization
   }
 

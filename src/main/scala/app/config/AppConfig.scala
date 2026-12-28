@@ -6,11 +6,11 @@ import java.util.Base64
 import scala.concurrent.duration.FiniteDuration
 
 import javax.crypto.SecretKey
-import auth.{HttpsUriNoFragment, IssuerUri, NonBlank}
+import auth.{HttpsUriNoFragment, IssuerText, NonBlank}
 import auth.accesstoken.AccessTokenConfig
 import auth.dpop.DpopNonceValidator
 import auth.mtls.TrustedProxies
-import auth.revocation.{JwtIntrospectionResponse, PrivateKeyJwt, TokenIntrospection}
+import auth.revocation.{JwtIntrospectionConfig, PrivateKeyJwt, TokenIntrospection}
 import com.comcast.ip4s.{Host, Port}
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder
 import com.nimbusds.jose.jwk.JWK
@@ -188,7 +188,7 @@ final case class DatabaseConfig(
 }
 
 final case class AuthSettings(
-    issuer: String :| IssuerUri,
+    issuer: String :| IssuerText,
     audience: String :| NonBlank,
     jwksUri: String :| HttpsUriNoFragment,
     dpop: DpopSettings,
@@ -382,7 +382,7 @@ final case class IntrospectionSettings(
         requestTimeout = requestTimeout,
         privateKeyJwt = privateKeyJwt,
         jwtResponse = Option.when(jwtResponse)(
-          JwtIntrospectionResponse(
+          JwtIntrospectionConfig(
             issuer,
             Set(audience),
             JWKSourceBuilder.create[SecurityContext](URI.create(jwksUri).toURL).build()

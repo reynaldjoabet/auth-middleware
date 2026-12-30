@@ -34,7 +34,9 @@ object MintLoadTokens {
   def main(args: Array[String]): Unit = {
     val Array(outDir, issuer, audience, htu, tokenCount, proofCount) = args.take(6)
     val nonces: Vector[String]                                       =
-      args.lift(6).fold(Vector.empty)(f => Files.readAllLines(Paths.get(f)).asScala.toVector)
+      args
+        .lift(6)
+        .fold(Vector.empty)(nonceFile => Files.readAllLines(Paths.get(nonceFile)).asScala.toVector)
     val out = Paths.get(outDir)
     Files.createDirectories(out)
 
@@ -61,7 +63,9 @@ object MintLoadTokens {
     val ath            = DpopVerifier.accessTokenHash(bound)
     val proofs         = (0 until proofCount.toInt).asJava
       .parallelStream()
-      .map(i => proof(dpopKey, htu, ath, nonces.lift(i % math.max(1, nonces.size))))
+      .map(proofIndex =>
+        proof(dpopKey, htu, ath, nonces.lift(proofIndex % math.max(1, nonces.size)))
+      )
       .toList
       .asScala
     write(out.resolve("dpop.txt"), (bound +: proofs).mkString("\n") + "\n")

@@ -33,7 +33,7 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
   // checks run, surfacing as a generic invalid_token).
   private def claimsWithout(drop: String*): JWTClaimsSet = {
     val json = claims().toJSONObject
-    drop.foreach(c => json.remove(c))
+    drop.foreach(claimName => json.remove(claimName))
     JWTClaimsSet.parse(json)
   }
 
@@ -81,20 +81,22 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
 
   test("accepts a valid token and exposes subject, client, scopes and jti") {
     validator().validate(sign(claims())).map { result =>
-      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      val context =
+        result.fold(validationError => fail(s"expected success, got $validationError"), identity)
       assertEquals(context.subject.value: String, "user-123")
-      assertEquals(context.clientId.map(c => c.value: String), Some("mobile-app"))
+      assertEquals(context.clientId.map(clientId => clientId.value: String), Some("mobile-app"))
       assertEquals(
-        context.scopes.map(s => s.value: String),
+        context.scopes.map(scope => scope.value: String),
         Set("accounts:read", "payments:read")
       )
-      assertEquals(context.tokenId.map(j => j.value: String), Some("jti-abc"))
+      assertEquals(context.tokenId.map(tokenId => tokenId.value: String), Some("jti-abc"))
     }
   }
 
   test("hasScope reflects the token's granted scopes") {
     validator().validate(sign(claims())).map { result =>
-      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      val context =
+        result.fold(validationError => fail(s"expected success, got $validationError"), identity)
       assert(context.hasScope(ScopeToken("accounts:read")))
       assert(!context.hasScope(ScopeToken("admin:all")))
     }
@@ -106,7 +108,7 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
       .build()
     validator().validate(sign(changedClaims)).map { result =>
       assertEquals(
-        result.map(_.scopes.map(s => s.value: String)),
+        result.map(_.scopes.map(scope => scope.value: String)),
         Right(Set("transfers:write", "accounts:read"))
       )
     }
@@ -171,9 +173,10 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
 
   test("accepts an M2M token whose sub equals client_id (RFC 9068 §2.2)") {
     validator().validate(sign(claims(sub = "mobile-app"))).map { result =>
-      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      val context =
+        result.fold(validationError => fail(s"expected success, got $validationError"), identity)
       assertEquals(context.subject.value: String, "mobile-app")
-      assertEquals(context.clientId.map(c => c.value: String), Some("mobile-app"))
+      assertEquals(context.clientId.map(clientId => clientId.value: String), Some("mobile-app"))
     }
   }
 
@@ -255,7 +258,8 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
 
   test("parses a DPoP cnf.jkt binding via Nimbus") {
     validator().validate(sign(dpopBoundClaims())).map { result =>
-      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      val context =
+        result.fold(validationError => fail(s"expected success, got $validationError"), identity)
       context.confirmation match {
         case Some(ConfirmationClaim.DPoP(jkt)) =>
           assertEquals(jkt.value: String, dpopJkt)
@@ -354,10 +358,11 @@ class AccessTokenValidatorSpec extends CatsEffectSuite {
 
   test("parses an mTLS cnf.x5t#S256 binding via Nimbus") {
     validator().validate(sign(mtlsBoundClaims(dpopJkt))).map { result =>
-      val context = result.fold(e => fail(s"expected success, got $e"), identity)
+      val context =
+        result.fold(validationError => fail(s"expected success, got $validationError"), identity)
       context.confirmation match {
-        case Some(ConfirmationClaim.MutualTls(t)) =>
-          assertEquals(t.value: String, dpopJkt)
+        case Some(ConfirmationClaim.MutualTls(thumbprint)) =>
+          assertEquals(thumbprint.value: String, dpopJkt)
         case other => fail(s"expected MutualTls confirmation, got $other")
       }
     }

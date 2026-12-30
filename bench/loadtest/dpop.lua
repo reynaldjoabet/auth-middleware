@@ -13,12 +13,12 @@ end
 init = function(args)
   local threads = tonumber(args[2])
   proofs, index = {}, 0
-  local n = 0
+  local lineNumber = 0
   for line in io.lines(args[1]) do
-    n = n + 1
-    if n == 1 then
+    lineNumber = lineNumber + 1
+    if lineNumber == 1 then
       token = line
-    elseif #line > 0 and (n % threads) == id then
+    elseif #line > 0 and (lineNumber % threads) == id then
       proofs[#proofs + 1] = line
     end
   end

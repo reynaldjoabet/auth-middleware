@@ -114,12 +114,13 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
       dpopNonceValidator <- newStore
       nonce              <- dpopNonceValidator.createNonce
       bytes               = Base64.getUrlDecoder.decode(nonce.value: String)
-      tampered            = bytes.indices.toList.map { i =>
+      tampered            = bytes.indices.toList.map { byteIndex =>
                    val copy = bytes.clone()
-                   copy(i) = (copy(i) ^ 1).toByte
+                   copy(byteIndex) = (copy(byteIndex) ^ 1).toByte
                    Base64.getUrlEncoder.withoutPadding.encodeToString(copy)
                  }
-      nonceValidationResults <- tampered.traverse(t => dpopNonceValidator.validateNonce(Some(t)))
+      nonceValidationResults <-
+        tampered.traverse(tamperedNonce => dpopNonceValidator.validateNonce(Some(tamperedNonce)))
     } yield {
       assertEquals(nonceValidationResults.size, bytes.length)
       assertEquals(nonceValidationResults.distinct, List(NonceStatus.Invalid))
@@ -267,7 +268,9 @@ class DpopNonceValidatorSpec extends DpopBaseSuite {
     new java.security.SecureRandom().nextBytes(iv)
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv))
-    aad.foreach(p => cipher.updateAAD(p.getBytes(StandardCharsets.US_ASCII)))
+    aad.foreach(associatedData =>
+      cipher.updateAAD(associatedData.getBytes(StandardCharsets.US_ASCII))
+    )
     val ciphertext = cipher.doFinal(
       epochSeconds.toString.getBytes(StandardCharsets.US_ASCII)
     )

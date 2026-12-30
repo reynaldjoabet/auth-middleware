@@ -7,21 +7,24 @@ import munit.FunSuite
 
 class InvalidationCodecSpec extends FunSuite {
 
-  private val at = Instant.parse("2026-10-01T10:05:00Z")
+  private val invalidatedAt = Instant.parse("2026-10-01T10:05:00Z")
 
   test("both kinds round-trip, with keys that keep one token or subject on one partition") {
     List(
-      TokenInvalidation.Token("ABC", at),
-      TokenInvalidation.Subject("u-42", at, Some("roles-changed")),
-      TokenInvalidation.Subject("u-42", at, None)
+      TokenInvalidation.Token("ABC", invalidatedAt),
+      TokenInvalidation.Subject("u-42", invalidatedAt, Some("roles-changed")),
+      TokenInvalidation.Subject("u-42", invalidatedAt, None)
     ).foreach { invalidation =>
       assertEquals(
         InvalidationCodec.decode(InvalidationCodec.encode(invalidation)),
         Right(invalidation)
       )
     }
-    assertEquals(InvalidationCodec.keyOf(TokenInvalidation.Token("ABC", at)), "jti:ABC")
-    assertEquals(InvalidationCodec.keyOf(TokenInvalidation.Subject("u-42", at, None)), "sub:u-42")
+    assertEquals(InvalidationCodec.keyOf(TokenInvalidation.Token("ABC", invalidatedAt)), "jti:ABC")
+    assertEquals(
+      InvalidationCodec.keyOf(TokenInvalidation.Subject("u-42", invalidatedAt, None)),
+      "sub:u-42"
+    )
   }
 
   test("reads the documented format") {
@@ -29,13 +32,13 @@ class InvalidationCodecSpec extends FunSuite {
       InvalidationCodec.decode(
         """{"type":"token","jti":"ABC","expires_at":"2026-10-01T10:05:00Z"}"""
       ),
-      Right(TokenInvalidation.Token("ABC", at))
+      Right(TokenInvalidation.Token("ABC", invalidatedAt))
     )
     assertEquals(
       InvalidationCodec.decode(
         """{"type":"subject","sub":"u-42","issued_before":"2026-10-01T10:05:00Z","reason":"roles-changed"}"""
       ),
-      Right(TokenInvalidation.Subject("u-42", at, Some("roles-changed")))
+      Right(TokenInvalidation.Subject("u-42", invalidatedAt, Some("roles-changed")))
     )
   }
 

@@ -98,8 +98,10 @@ class ConformanceSpec extends FunSuite {
       )
       .unsafeRunSync()
 
-  Conformance.cases.foreach { c =>
-    test(s"conformance: ${c.name}")(assertEquals(seen(c), Conformance.expected(c)))
+  Conformance.cases.foreach { testCase =>
+    test(s"conformance: ${testCase.name}")(
+      assertEquals(seen(testCase), Conformance.expected(testCase))
+    )
   }
 
 }

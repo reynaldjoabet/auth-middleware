@@ -28,17 +28,17 @@ public class AccountController extends Controller {
     @RequireDPoP
     @RequireScope(ScopeConstants.ACCOUNTS_READ)
     public CompletionStage<Result> balance(Http.Request request) {
-        Principal p = request.attrs().get(SecurityAttrs.PRINCIPAL);
+        Principal principal = request.attrs().get(SecurityAttrs.PRINCIPAL);
         return CompletableFuture.completedFuture(
-                ok("Balance for " + p.subject + " (client " + p.clientId + ")"));
+                ok("Balance for " + principal.subject + " (client " + principal.clientId + ")"));
     }
 
     /** Any-of demo: a {@code manage} token satisfies the read endpoint. */
     @Authenticated
     @RequireAnyScope({ScopeConstants.BILLING_INVOICES_READ, ScopeConstants.BILLING_INVOICES_MANAGE})
     public CompletionStage<Result> invoices(Http.Request request) {
-        Principal p = request.attrs().get(SecurityAttrs.PRINCIPAL);
-        return CompletableFuture.completedFuture(ok("Invoices for " + p.subject));
+        Principal principal = request.attrs().get(SecurityAttrs.PRINCIPAL);
+        return CompletableFuture.completedFuture(ok("Invoices for " + principal.subject));
     }
 
     @Authenticated
@@ -46,7 +46,7 @@ public class AccountController extends Controller {
     @RequireScope(ScopeConstants.PAYMENTS_INITIATIONS_CREATE)
     @RequireStrongAuth(acr = "https://refeds.org/profile/mfa", amr = {"webauthn", "hwk"})
     public CompletionStage<Result> transfer(Http.Request request) {
-        Principal p = request.attrs().get(SecurityAttrs.PRINCIPAL);
-        return CompletableFuture.completedFuture(ok("Transfer authorized for " + p.subject));
+        Principal principal = request.attrs().get(SecurityAttrs.PRINCIPAL);
+        return CompletableFuture.completedFuture(ok("Transfer authorized for " + principal.subject));
     }
 }

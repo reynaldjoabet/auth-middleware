@@ -18,8 +18,8 @@ final class ScopePolicy {
 
     private ScopePolicy() {}
 
-    static Optional<Principal> principal(Http.Request req) {
-        return req.attrs().getOptional(SecurityAttrs.PRINCIPAL);
+    static Optional<Principal> principal(Http.Request request) {
+        return request.attrs().getOptional(SecurityAttrs.PRINCIPAL);
     }
 
     static Result noPrincipal(String annotationName) {
@@ -39,10 +39,10 @@ final class ScopePolicy {
      * passed; empty means the request may proceed.
      */
     static Optional<Result> checkIdentityAndFeature(
-            Principal p, boolean requireUserIdentity, String requiredFeature,
+            Principal authenticatedPrincipal, boolean requireUserIdentity, String requiredFeature,
             FeatureChecker features) {
 
-        if (requireUserIdentity && !representsUser(p)) {
+        if (requireUserIdentity && !representsUser(authenticatedPrincipal)) {
             // RFC 9470 §3: the token authenticates a client, not an end user.
             return Optional.of(
                     Results.forbidden().withHeader(Http.HeaderNames.WWW_AUTHENTICATE,
@@ -50,7 +50,7 @@ final class ScopePolicy {
                                     + "error_description=\"This operation requires an end-user identity\""));
         }
 
-        if (!requiredFeature.isEmpty() && !features.isEnabled(requiredFeature, p)) {
+        if (!requiredFeature.isEmpty() && !features.isEnabled(requiredFeature, authenticatedPrincipal)) {
             // Deliberately unadorned: feature availability is not a token
             // problem, and the gate's name is not the caller's business.
             return Optional.of(Results.forbidden());
@@ -63,7 +63,7 @@ final class ScopePolicy {
      * RFC 9068 client-credentials tokens carry no {@code sub}, or one equal to
      * {@code client_id}; only a distinct, non-blank subject counts as a user.
      */
-    private static boolean representsUser(Principal p) {
-        return p.subject != null && !p.subject.isBlank() && !p.subject.equals(p.clientId);
+    private static boolean representsUser(Principal authenticatedPrincipal) {
+        return authenticatedPrincipal.subject != null && !authenticatedPrincipal.subject.isBlank() && !authenticatedPrincipal.subject.equals(authenticatedPrincipal.clientId);
     }
 }

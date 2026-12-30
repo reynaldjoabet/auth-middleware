@@ -104,9 +104,10 @@ object KafkaInvalidations {
   ): F[Unit] =
     KafkaConsumer.resource(consumerSettings[F](kafkaInvalidationSettings)).use { consumer =>
       for {
-        partitions <- consumer
-                        .partitionsFor(kafkaInvalidationSettings.topic)
-                        .map(_.map(p => new TopicPartition(p.topic, p.partition)).toSet)
+        partitions <-
+          consumer
+            .partitionsFor(kafkaInvalidationSettings.topic)
+            .map(_.map(partition => new TopicPartition(partition.topic, partition.partition)).toSet)
         _ <-
           Async[F].raiseWhen(partitions.isEmpty)(
             new IllegalStateException(s"topic ${kafkaInvalidationSettings.topic} has no partitions")
@@ -127,7 +128,7 @@ object KafkaInvalidations {
                }
              }
         start <- partitions.toList
-                   .traverse(p => consumer.position(p).tupleLeft(p))
+                   .traverse(partition => consumer.position(partition).tupleLeft(partition))
                    .map(_.toMap)
         applied <- Ref.of[F, Map[TopicPartition, Long]](start)
         _       <-
@@ -208,7 +209,7 @@ object KafkaInvalidations {
       Stream.unfoldEval(first) { case (asOf, ends) =>
         Async[F].sleep(kafkaInvalidationSettings.freshnessCheckInterval) *>
           applied.get.flatMap { done =>
-            val caughtUp = ends.forall((p, end) => done.getOrElse(p, 0L) >= end)
+            val caughtUp = ends.forall((partition, end) => done.getOrElse(partition, 0L) >= end)
             invalidationStore.markFresh(asOf).whenA(caughtUp)
           } *> snapshot.map(next => Some(((), next)))
       }

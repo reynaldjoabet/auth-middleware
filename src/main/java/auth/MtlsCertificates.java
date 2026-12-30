@@ -21,7 +21,7 @@ import play.mvc.Http;
  * {@code auth.mtls.ClientCertificates} / {@code Mtls}.
  *
  * <p>The certificate comes from Play's TLS layer
- * ({@code req.clientCertificateChain()}) or, behind a TLS-terminating proxy,
+ * ({@code request.clientCertificateChain()}) or, behind a TLS-terminating proxy,
  * from a URL-encoded PEM header ({@code X-Client-Cert}, nginx's
  * {@code $ssl_client_escaped_cert}). Only trust that header if the proxy
  * strips it from incoming traffic. An unparseable value is treated as no
@@ -36,11 +36,11 @@ public final class MtlsCertificates {
     private MtlsCertificates() {}
 
     /** TLS-layer chain first; otherwise the proxy-forwarded PEM header. */
-    public static Optional<X509Certificate> extract(Http.RequestHeader req) {
-        return req.clientCertificateChain()
+    public static Optional<X509Certificate> extract(Http.RequestHeader request) {
+        return request.clientCertificateChain()
                 .filter(chain -> !chain.isEmpty())
                 .map(chain -> chain.get(0))
-                .or(() -> req.header(CLIENT_CERT_HEADER).map(MtlsCertificates::parsePemCertificate));
+                .or(() -> request.header(CLIENT_CERT_HEADER).map(MtlsCertificates::parsePemCertificate));
     }
 
     /**
@@ -53,8 +53,8 @@ public final class MtlsCertificates {
             byte[] presented = MessageDigest.getInstance("SHA-256").digest(cert.getEncoded());
             byte[] bound = Base64.getUrlDecoder().decode(x5tS256);
             return MessageDigest.isEqual(presented, bound);
-        } catch (Exception e) {
-            log.debug("mTLS thumbprint comparison failed: {}", e.getMessage());
+        } catch (Exception failure) {
+            log.debug("mTLS thumbprint comparison failed: {}", failure.getMessage());
             return false;
         }
     }
@@ -69,8 +69,8 @@ public final class MtlsCertificates {
             byte[] der = Base64.getDecoder().decode(base64);
             return (X509Certificate) CertificateFactory.getInstance("X.509")
                     .generateCertificate(new ByteArrayInputStream(der));
-        } catch (Exception e) {
-            log.debug("Unparsable {} header: {}", CLIENT_CERT_HEADER, e.getMessage());
+        } catch (Exception failure) {
+            log.debug("Unparsable {} header: {}", CLIENT_CERT_HEADER, failure.getMessage());
             return null;
         }
     }

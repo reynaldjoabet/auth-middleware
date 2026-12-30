@@ -46,7 +46,9 @@ object TokenIntrospectionSpec extends ZIOSpecDefault {
                    fields = form.map.toMap.collect { case (name, field) =>
                               name -> field.stringValue.getOrElse("")
                             }
-                   headers   = request.headers.map(h => h.headerName.toLowerCase -> h.renderedValue)
+                   headers = request.headers.map(header =>
+                               header.headerName.toLowerCase -> header.renderedValue
+                             )
                    _        <- received.update(Received(headers.toMap, fields) :: _)
                    response <- answer
                  } yield response).orDie

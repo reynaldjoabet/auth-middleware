@@ -69,7 +69,7 @@ object ServiceConfig {
   val load: IO[Config.Error, ServiceConfig] =
     TypesafeConfigProvider
       .fromResourcePathZIO()
-      .mapError(e => Config.Error.InvalidData(message = e.getMessage))
+      .mapError(configError => Config.Error.InvalidData(message = configError.getMessage))
       .flatMap(loadFrom)
 
   /**
@@ -180,7 +180,9 @@ private[auth] object ConfigInstances {
     * A duration as HOCON writes it (`250 milliseconds`, `5 minutes`) or ISO-8601 (`PT5M`).
     */
   given finiteDuration: DeriveConfig[FiniteDuration] =
-    DeriveConfig(Config.duration).mapAttempt(d => FiniteDuration(d.toNanos, NANOSECONDS))
+    DeriveConfig(Config.duration).mapAttempt(duration =>
+      FiniteDuration(duration.toNanos, NANOSECONDS)
+    )
 
   given trustedProxies: DeriveConfig[TrustedProxies] =
     DeriveConfig(Config.string).mapOrFail(raw => TrustedProxies.parse(raw).left.map(invalid))

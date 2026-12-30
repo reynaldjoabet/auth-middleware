@@ -38,9 +38,9 @@ public class AuthzDetailAction extends Action<RequireAuthzDetail> {
     }
 
     @Override
-    public CompletionStage<Result> call(Http.Request req) {
+    public CompletionStage<Result> call(Http.Request request) {
 
-        Optional<Principal> principal = req.attrs().getOptional(SecurityAttrs.PRINCIPAL);
+        Optional<Principal> principal = request.attrs().getOptional(SecurityAttrs.PRINCIPAL);
         if (principal.isEmpty()) {
             return forbiddenResult("No token claims found — @RequireOAuth2 must precede @RequireAuthzDetail");
         }
@@ -73,13 +73,13 @@ public class AuthzDetailAction extends Action<RequireAuthzDetail> {
                     continue;
                 }
 
-                Http.Request enriched = req.addAttr(OAuthAttrs.AUTHZ_DETAIL, detail.toString());
+                Http.Request enriched = request.addAttr(OAuthAttrs.AUTHZ_DETAIL, detail.toString());
                 return delegate.call(enriched);
             }
 
             return forbiddenResult("No matching authorization_details entry for type=" + requiredType);
 
-        } catch (RuntimeException e) {
+        } catch (RuntimeException failure) {
             return forbiddenResult("Failed to parse authorization_details");
         }
     }

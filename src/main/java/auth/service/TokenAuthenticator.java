@@ -86,19 +86,19 @@ public class TokenAuthenticator {
      * @param introspect  also check revocation via RFC 7662 (adds a network hop)
      */
     public CompletionStage<play.mvc.Result> authenticate(
-            Http.RequestHeader req,
+            Http.RequestHeader request,
             boolean requireDPoP,
             boolean introspect,
             Function<Http.RequestHeader, CompletionStage<play.mvc.Result>> next) {
 
-        CompletionStage<play.mvc.Result> outcome = doAuthenticate(req, requireDPoP, introspect, next);
+        CompletionStage<play.mvc.Result> outcome = doAuthenticate(request, requireDPoP, introspect, next);
 
         // RFC 9449 §8.2 nonce rotation: when nonces are enforced, every
         // response to a DPoP-scheme request carries a fresh DPoP-Nonce (unless
         // one is already set, e.g. by the use_dpop_nonce challenge). Rotating
         // on success keeps steady state at one round trip per call; rotating
         // on failure hands the client the nonce it needs to recover.
-        if (!config.dpopNonceRequired() || !usesDpopScheme(req)) {
+        if (!config.dpopNonceRequired() || !usesDpopScheme(request)) {
             return outcome;
         }
         return outcome.thenApply(result ->
@@ -108,25 +108,25 @@ public class TokenAuthenticator {
     }
 
     private CompletionStage<play.mvc.Result> doAuthenticate(
-            Http.RequestHeader req,
+            Http.RequestHeader request,
             boolean requireDPoP,
             boolean introspect,
             Function<Http.RequestHeader, CompletionStage<play.mvc.Result>> next) {
 
         // Already authenticated upstream (filter → composed annotation):
         // enforce only the per-route deltas, never a second full run.
-        if (req.attrs().getOptional(SecurityAttrs.PRINCIPAL).isPresent()) {
-            return enforceDeltas(req, requireDPoP, introspect, next);
+        if (request.attrs().getOptional(SecurityAttrs.PRINCIPAL).isPresent()) {
+            return enforceDeltas(request, requireDPoP, introspect, next);
         }
 
         // OAuth 2.1 / RFC 6750 §2.3: query-string tokens leak via logs,
         // referrers and history; reject even with an Authorization header too.
-        if (req.queryString().containsKey("access_token")) {
+        if (request.queryString().containsKey("access_token")) {
             return completed(challenge(400,
                     "Bearer error=\"invalid_request\", error_description=\"Access tokens must not be sent in the query string\""));
         }
 
-        List<String> authHeaders = req.headers().getAll(Http.HeaderNames.AUTHORIZATION);
+        List<String> authHeaders = request.headers().getAll(Http.HeaderNames.AUTHORIZATION);
         if (authHeaders.size() > 1) {
             return completed(challenge(400,
                     "Bearer error=\"invalid_request\", error_description=\"Multiple Authorization headers\""));
@@ -157,7 +157,7 @@ public class TokenAuthenticator {
 
         OAuthTokenValidator.ValidationResult tokenResult = tokenValidator.validate(rawToken);
         if (!tokenResult.valid()) {
-            log.debug("Token rejected [{} {}]: {}", req.method(), req.path(), tokenResult.errorDesc());
+            log.debug("Token rejected [{} {}]: {}", request.method(), request.path(), tokenResult.errorDesc());
             return completed(challenge(401, (isDPoP ? "DPoP" : "Bearer")
                     + " error=\"" + tokenResult.errorCode()
                     + "\", error_description=\"" + escape(tokenResult.errorDesc()) + "\""));
@@ -189,7 +189,7 @@ public class TokenAuthenticator {
                         "DPoP error=\"invalid_token\", error_description=\"Access token is not DPoP-bound (missing cnf.jkt)\""));
             }
 
-            List<String> proofHeaders = req.headers().getAll(DPOP_HEADER);
+            List<String> proofHeaders = request.headers().getAll(DPOP_HEADER);
             if (proofHeaders.isEmpty()) {
                 return completed(challenge(400,
                         "DPoP error=\"invalid_request\", error_description=\"DPoP scheme used but no DPoP header present\""));
@@ -210,9 +210,9 @@ public class TokenAuthenticator {
                     : claims.getSubject();
 
             DPoPProofVerifier.DPoPResult proofResult = proofVerifier.verify(
-                    req.method(), requestUri(req), clientId, proofHeader, rawToken, cnf);
+                    request.method(), requestUri(request), clientId, proofHeader, rawToken, cnf);
             if (!proofResult.valid()) {
-                log.info("DPoP proof rejected [{} {}]: {}", req.method(), req.path(), proofResult.errorDesc());
+                log.info("DPoP proof rejected [{} {}]: {}", request.method(), request.path(), proofResult.errorDesc());
                 return completed(challenge(401, "DPoP error=\"" + proofResult.errorCode()
                         + "\", error_description=\"" + escape(proofResult.errorDesc()) + "\""));
             }
@@ -240,10 +240,10 @@ public class TokenAuthenticator {
             // connection that presented the matching client certificate.
             // Missing certificate source, missing certificate and thumbprint
             // mismatch all fail closed — never a downgrade to unbound.
-            Optional<X509Certificate> clientCert = MtlsCertificates.extract(req);
+            Optional<X509Certificate> clientCert = MtlsCertificates.extract(request);
             if (clientCert.isEmpty()
                     || !MtlsCertificates.matches(clientCert.get(), cnfX5t.getValue().toString())) {
-                log.warn("mTLS binding rejected [{} {}]: {}", req.method(), req.path(),
+                log.warn("mTLS binding rejected [{} {}]: {}", request.method(), request.path(),
                         clientCert.isEmpty() ? "no client certificate presented" : "thumbprint mismatch");
                 return completed(challenge(401,
                         "Bearer error=\"invalid_token\", error_description=\"Client certificate binding failed\""));
@@ -254,13 +254,13 @@ public class TokenAuthenticator {
         Principal principal;
         try {
             principal = Principal.from(claims);
-        } catch (ParseException e) {
-            log.debug("Token claims unparsable [{}]: {}", req.path(), e.getMessage());
+        } catch (ParseException failure) {
+            log.debug("Token claims unparsable [{}]: {}", request.path(), failure.getMessage());
             return completed(challenge(401,
                     "Bearer error=\"invalid_token\", error_description=\"Malformed token claims\""));
         }
 
-        Http.RequestHeader enriched = req
+        Http.RequestHeader enriched = request
                 .addAttr(SecurityAttrs.PRINCIPAL, principal)
                 .addAttr(SecurityAttrs.RAW_TOKEN, rawToken)
                 .addAttr(OAuthAttrs.SUBJECT, principal.subject)
@@ -305,17 +305,17 @@ public class TokenAuthenticator {
      * {@code introspect} re-checks the raw token against the AS.
      */
     private CompletionStage<play.mvc.Result> enforceDeltas(
-            Http.RequestHeader req,
+            Http.RequestHeader request,
             boolean requireDPoP,
             boolean introspect,
             Function<Http.RequestHeader, CompletionStage<play.mvc.Result>> next) {
 
-        if (requireDPoP && !req.attrs().getOptional(OAuthAttrs.IS_DPOP_BOUND).orElse(false)) {
+        if (requireDPoP && !request.attrs().getOptional(OAuthAttrs.IS_DPOP_BOUND).orElse(false)) {
             return completed(challenge(401,
                     "DPoP error=\"invalid_token\", error_description=\"This endpoint requires DPoP-bound access tokens\""));
         }
         if (introspect) {
-            Optional<String> rawToken = req.attrs().getOptional(SecurityAttrs.RAW_TOKEN);
+            Optional<String> rawToken = request.attrs().getOptional(SecurityAttrs.RAW_TOKEN);
             if (rawToken.isEmpty()) {
                 // A principal without its raw token is not a state this pipeline
                 // produces; fail closed rather than skip the revocation check.
@@ -327,10 +327,10 @@ public class TokenAuthenticator {
                     return completed(challenge(401,
                             "Bearer error=\"invalid_token\", error_description=\"Token has been revoked\""));
                 }
-                return next.apply(req);
+                return next.apply(request);
             });
         }
-        return next.apply(req);
+        return next.apply(request);
     }
 
     /** 401 telling the client to retry with a fresh server-issued nonce (RFC 9449 §8). */
@@ -353,13 +353,13 @@ public class TokenAuthenticator {
     }
 
     /** htu = scheme + host + path, no query or fragment — RFC 9449 §4.2. */
-    private static URI requestUri(Http.RequestHeader req) {
-        return URI.create((req.secure() ? "https" : "http") + "://" + req.host() + req.path());
+    private static URI requestUri(Http.RequestHeader request) {
+        return URI.create((request.secure() ? "https" : "http") + "://" + request.host() + request.path());
     }
 
-    private static boolean usesDpopScheme(Http.RequestHeader req) {
-        return req.header(Http.HeaderNames.AUTHORIZATION)
-                .map(a -> startsWithIgnoreCase(a, DPOP_PREFIX))
+    private static boolean usesDpopScheme(Http.RequestHeader request) {
+        return request.header(Http.HeaderNames.AUTHORIZATION)
+                .map(authorizationHeader -> startsWithIgnoreCase(authorizationHeader, DPOP_PREFIX))
                 .orElse(false);
     }
 

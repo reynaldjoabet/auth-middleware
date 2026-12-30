@@ -92,7 +92,7 @@ final class DpopProofs(config: DpopConfig) {
         Left((AuthError.InvalidDpopProof.Malformed, s"proof length ${raw.length}"))
       case raw :: Nil =>
         try Right(new DpopProof(SignedJWT.parse(raw)))
-        catch { case e: ParseException => malformed(e) }
+        catch { case failure: ParseException => malformed(failure) }
     }
 
   /**
@@ -161,11 +161,12 @@ final class DpopProofs(config: DpopConfig) {
       )
       Right(())
     } catch {
-      case e: ParseException => malformed(e)
+      case failure: ParseException => malformed(failure)
       // InvalidDPoPNonceException extends InvalidDPoPProofException.
-      case e: InvalidDPoPProofException      => rejected(e, "invalid DPoP proof")
-      case e: AccessTokenValidationException => rejected(e, "access token binding failed")
-      case e: JOSEException                  => rejected(e, "JOSE error")
+      case failure: InvalidDPoPProofException      => rejected(failure, "invalid DPoP proof")
+      case failure: AccessTokenValidationException =>
+        rejected(failure, "access token binding failed")
+      case failure: JOSEException => rejected(failure, "JOSE error")
     }
 
   // The URI for the `htu` comparison. Nimbus strips a query or fragment itself.

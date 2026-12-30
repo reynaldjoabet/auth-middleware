@@ -44,7 +44,7 @@ class ScopeActionsSpec extends FunSuite {
   private class EmptyAnyCarrier
 
   private val okDelegate: Action[?] = new Action.Simple {
-    override def call(req: Http.Request): CompletionStage[Result] =
+    override def call(httpRequest: Http.Request): CompletionStage[Result] =
       CompletableFuture.completedFuture(Results.ok("through"))
   }
 
@@ -90,8 +90,8 @@ class ScopeActionsSpec extends FunSuite {
     principal.fold(base)(pr => base.addAttr(SecurityAttrs.PRINCIPAL, pr))
   }
 
-  private def run(action: Action[?], req: Http.Request): Result =
-    action.call(req).toCompletableFuture.join()
+  private def run(action: Action[?], httpRequest: Http.Request): Result =
+    action.call(httpRequest).toCompletableFuture.join()
 
   private def challenge(result: Result): String =
     result.headers().asScala.getOrElse(Http.HeaderNames.WWW_AUTHENTICATE, "")

@@ -30,18 +30,18 @@ public class AnyScopeCheckAction extends Action<RequireAnyScope> {
     }
 
     @Override
-    public CompletionStage<Result> call(Http.Request req) {
+    public CompletionStage<Result> call(Http.Request request) {
 
-        Optional<Principal> principal = ScopePolicy.principal(req);
+        Optional<Principal> principal = ScopePolicy.principal(request);
         if (principal.isEmpty()) {
             return CompletableFuture.completedFuture(
                     ScopePolicy.noPrincipal("@RequireAnyScope"));
         }
-        Principal p = principal.get();
+        Principal authenticatedPrincipal = principal.get();
 
         String[] accepted = configuration.value();
         // An empty list can never match: misconfiguration fails closed.
-        if (Arrays.stream(accepted).noneMatch(p::hasScope)) {
+        if (Arrays.stream(accepted).noneMatch(authenticatedPrincipal::hasScope)) {
             // RFC 6750 §3.1: advertise every acceptable scope; the client may
             // obtain any one of them.
             return CompletableFuture.completedFuture(
@@ -49,10 +49,10 @@ public class AnyScopeCheckAction extends Action<RequireAnyScope> {
         }
 
         Optional<Result> rejection = ScopePolicy.checkIdentityAndFeature(
-                p, configuration.requireUserIdentity(), configuration.requiredFeature(),
+                authenticatedPrincipal, configuration.requireUserIdentity(), configuration.requiredFeature(),
                 features);
         return rejection
                 .<CompletionStage<Result>>map(CompletableFuture::completedFuture)
-                .orElseGet(() -> delegate.call(req));
+                .orElseGet(() -> delegate.call(request));
     }
 }

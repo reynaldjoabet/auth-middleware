@@ -140,7 +140,7 @@ object DpopVerifier {
               // A nonce store we cannot reach proves nothing: fail closed
               // with 503, as for every other auth dependency.
               dpopNonceValidator.validateNonce(proof.nonce).attempt.flatMap {
-                case Left(e)                      => nonceStoreUnavailable(e)
+                case Left(failure)                => nonceStoreUnavailable(failure)
                 case Right(nonceValidationResult) =>
                   proofs.nonceOutcome(proof.nonce, nonceValidationResult) match {
                     case Left(detail) => challenge(dpopNonceValidator, detail)
@@ -184,10 +184,10 @@ object DpopVerifier {
                   AuthError.InvalidDpopProof.Rejected,
                   "DPoP proof jti already used: replay detected"
                 )
-              case Left(e) =>
+              case Left(failure) =>
                 fail(
                   AuthError.ValidationUnavailable,
-                  s"DPoP jti store unavailable: ${e.getMessage}"
+                  s"DPoP jti store unavailable: ${failure.getMessage}"
                 )
             }
         }
@@ -195,7 +195,11 @@ object DpopVerifier {
     private def authorityOf(req: Request[F]): Option[String] =
       req.uri.authority
         .map(_.renderString)
-        .orElse(req.headers.get[Host].map(h => h.host + h.port.fold("")(p => ":" + p)))
+        .orElse(
+          req.headers
+            .get[Host]
+            .map(hostHeader => hostHeader.host + hostHeader.port.fold("")(port => ":" + port))
+        )
 
     // Reported via `challengeIssued`, not `authFailed` — a challenge is routine
     // protocol flow, not a denial.
@@ -207,7 +211,7 @@ object DpopVerifier {
         case Right(nonce) =>
           val err = AuthError.UseDpopNonce(nonce)
           events.challengeIssued(err, detail).as(err.asLeft)
-        case Left(e) => nonceStoreUnavailable(e)
+        case Left(failure) => nonceStoreUnavailable(failure)
       }
 
     private def nonceStoreUnavailable(error: Throwable): F[Either[AuthError, Unit]] =

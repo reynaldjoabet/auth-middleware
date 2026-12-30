@@ -42,8 +42,8 @@ class AuthorizationSpec extends CatsEffectSuite {
     @volatile var delay: FiniteDuration    = Duration.Zero
 
     val app: HttpApp[IO] = HttpApp[IO] {
-      case req @ POST -> Root / "access" / "v1" / "evaluation" =>
-        IO(calls.incrementAndGet()) *> IO.sleep(delay) *> req.as[Json].flatMap { body =>
+      case httpRequest @ POST -> Root / "access" / "v1" / "evaluation" =>
+        IO(calls.incrementAndGet()) *> IO.sleep(delay) *> httpRequest.as[Json].flatMap { body =>
           IO(lastBody.set(body)) *> (failWith match {
             case Some(status) => IO.pure(Response[IO](status))
             case None         =>
@@ -53,8 +53,9 @@ class AuthorizationSpec extends CatsEffectSuite {
                 cursor.downField("action").get[String]("name"),
                 cursor.downField("resource").get[String]("id")
               ) match {
-                case (Right(s), Right(a), Right(r)) => allowed.get.contains((s, a, r))
-                case _                              => false
+                case (Right(subjectId), Right(actionName), Right(resourceId)) =>
+                  allowed.get.contains((subjectId, actionName, resourceId))
+                case _ => false
               }
               Ok(Json.obj("decision" -> Json.fromBoolean(decision)))
           })
@@ -103,7 +104,7 @@ class AuthorizationSpec extends CatsEffectSuite {
         case _                        => None
       }
     val employeeOf: org.http4s.AuthedRequest[IO, AuthContext] => AuthZen.Resource =
-      req => AuthZen.Resource("employee", req.req.pathInfo.segments.last.decoded())
+      httpRequest => AuthZen.Resource("employee", httpRequest.req.pathInfo.segments.last.decoded())
 
     AccessTokenAuth
       .middleware[IO](
@@ -130,8 +131,8 @@ class AuthorizationSpec extends CatsEffectSuite {
       claims(sub = sub, scope = None, jti = Some(UUID.randomUUID().toString))
     )
       .issueTime(new Date())
-    tenant.foreach { t =>
-      val _ = builder.claim("tenant", t)
+    tenant.foreach { tenantId =>
+      val _ = builder.claim("tenant", tenantId)
     }
     if (roles.nonEmpty) { val _ = builder.claim("roles", java.util.List.of(roles*)) }
     if (scopes.nonEmpty) { val _ = builder.claim("scp", java.util.List.of(scopes*)) }
@@ -168,15 +169,17 @@ class AuthorizationSpec extends CatsEffectSuite {
   test("a token without a tenant claim is refused on a tenant-scoped route") {
     val fakePdp = new FakePdp
     evaluator(fakePdp)
-      .flatMap(e => get(app(e), employee123, token(tenant = None)))
-      .map(r => assertEquals(r.status, Status.Forbidden))
+      .flatMap(accessEvaluator => get(app(accessEvaluator), employee123, token(tenant = None)))
+      .map(response => assertEquals(response.status, Status.Forbidden))
   }
 
   test("scopes as an scp array count, like a scope string") {
     val fakePdp = new FakePdp
     evaluator(fakePdp)
-      .flatMap(e => get(app(e), employee123, token(roles = Nil, scopes = List("payroll.read"))))
-      .map(r => assertEquals(r.status, Status.Ok))
+      .flatMap(accessEvaluator =>
+        get(app(accessEvaluator), employee123, token(roles = Nil, scopes = List("payroll.read")))
+      )
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   // --- Level 2: the PDP -----------------------------------------------------
@@ -208,8 +211,10 @@ class AuthorizationSpec extends CatsEffectSuite {
   test("the PDP denies: 403 access_denied, although the token's role would allow it") {
     val fakePdp = new FakePdp
     evaluator(fakePdp)
-      .flatMap(e => get(app(e), "/tenants/customer-123/payroll/employees/456", token()))
-      .map(r => assertEquals(r.status, Status.Forbidden))
+      .flatMap(accessEvaluator =>
+        get(app(accessEvaluator), "/tenants/customer-123/payroll/employees/456", token())
+      )
+      .map(response => assertEquals(response.status, Status.Forbidden))
   }
 
   test("a role removed in IAM takes effect on the next call, with no new token") {
@@ -232,9 +237,11 @@ class AuthorizationSpec extends CatsEffectSuite {
     // timeout, and the PDP is too slow however busy the machine is.
     slowFakePdp.delay = 1.minute
     for {
-      whenBroken <- evaluator(brokenFakePdp).flatMap(e => get(app(e), employee123, token()))
-      whenSlow   <- evaluator(slowFakePdp, requestTimeout = 200.millis)
-                    .flatMap(e => get(app(e), employee123, token()))
+      whenBroken <- evaluator(brokenFakePdp).flatMap(accessEvaluator =>
+                      get(app(accessEvaluator), employee123, token())
+                    )
+      whenSlow <- evaluator(slowFakePdp, requestTimeout = 200.millis)
+                    .flatMap(accessEvaluator => get(app(accessEvaluator), employee123, token()))
     } yield {
       assertEquals(whenBroken.status, Status.ServiceUnavailable)
       assertEquals(whenSlow.status, Status.ServiceUnavailable)

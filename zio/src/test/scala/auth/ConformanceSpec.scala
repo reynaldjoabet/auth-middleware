@@ -86,8 +86,10 @@ object ConformanceSpec extends ZIOSpecDefault {
     )
 
   def spec = suite("Conformance")(
-    Chunk.fromIterable(Conformance.cases).map { c =>
-      test(c.name)(seen(c).map(answer => assert(answer)(equalTo(Conformance.expected(c)))))
+    Chunk.fromIterable(Conformance.cases).map { testCase =>
+      test(testCase.name)(
+        seen(testCase).map(answer => assert(answer)(equalTo(Conformance.expected(testCase))))
+      )
     }
   )
 

@@ -34,6 +34,15 @@ object ProblemDetails {
       "detail",
       "instance",
       "code"
-    )(p => (p.problemType, p.title, p.status, p.detail, p.instance, p.code))
+    )(problem =>
+      (
+        problem.problemType,
+        problem.title,
+        problem.status,
+        problem.detail,
+        problem.instance,
+        problem.code
+      )
+    )
 
 }

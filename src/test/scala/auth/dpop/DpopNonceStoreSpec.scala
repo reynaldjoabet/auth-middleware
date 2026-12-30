@@ -17,17 +17,19 @@ class DpopNonceStoreSpec extends DpopBaseSuite {
     "a proof with no nonce is challenged with use_dpop_nonce + a DPoP-Nonce"
   ) {
     val token = sign(dpopBoundClaims())
-    appWithNonces.use { a =>
-      a.run(
-        dpopRequest(token, dpopProof("GET", accountsUri.renderString, token))
-      ).map { response =>
-        assertEquals(response.status, Status.Unauthorized)
-        assert(
-          challengeOf(response).contains("""error="use_dpop_nonce""""),
-          challengeOf(response)
+    appWithNonces.use { httpApp =>
+      httpApp
+        .run(
+          dpopRequest(token, dpopProof("GET", accountsUri.renderString, token))
         )
-        assert(nonceOf(response).nonEmpty, "no DPoP-Nonce header issued")
-      }
+        .map { response =>
+          assertEquals(response.status, Status.Unauthorized)
+          assert(
+            challengeOf(response).contains("""error="use_dpop_nonce""""),
+            challengeOf(response)
+          )
+          assert(nonceOf(response).nonEmpty, "no DPoP-Nonce header issued")
+        }
     }
   }
 
@@ -97,24 +99,26 @@ class DpopNonceStoreSpec extends DpopBaseSuite {
 
   test("an unknown nonce is re-challenged, not accepted") {
     val token = sign(dpopBoundClaims())
-    appWithNonces.use { a =>
-      a.run(
-        dpopRequest(
-          token,
-          dpopProof(
-            "GET",
-            accountsUri.renderString,
+    appWithNonces.use { httpApp =>
+      httpApp
+        .run(
+          dpopRequest(
             token,
-            nonce = Some("anunknownnoncevalue")
+            dpopProof(
+              "GET",
+              accountsUri.renderString,
+              token,
+              nonce = Some("anunknownnoncevalue")
+            )
           )
         )
-      ).map { response =>
-        assertEquals(response.status, Status.Unauthorized)
-        assert(
-          challengeOf(response).contains("""error="use_dpop_nonce""""),
-          challengeOf(response)
-        )
-      }
+        .map { response =>
+          assertEquals(response.status, Status.Unauthorized)
+          assert(
+            challengeOf(response).contains("""error="use_dpop_nonce""""),
+            challengeOf(response)
+          )
+        }
     }
   }
 
@@ -196,8 +200,8 @@ class DpopNonceStoreSpec extends DpopBaseSuite {
 
   test("no DPoP-Nonce is minted for non-DPoP (Bearer) traffic") {
     val token = sign(claims())
-    appWithNonces.use { a =>
-      a.run(bearerRequest(token)).map { response =>
+    appWithNonces.use { httpApp =>
+      httpApp.run(bearerRequest(token)).map { response =>
         assertEquals(response.status, Status.Ok)
         assertEquals(
           nonceOf(response),

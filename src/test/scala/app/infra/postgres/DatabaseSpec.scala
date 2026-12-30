@@ -42,15 +42,15 @@ class DatabaseSpec extends CatsEffectSuite {
 
   private def execute(dataSource: HikariDataSource, statement: String): IO[Unit] =
     IO.blocking {
-      Using.resource(dataSource.getConnection)(c =>
-        Using.resource(c.createStatement())(_.execute(statement))
+      Using.resource(dataSource.getConnection)(connection =>
+        Using.resource(connection.createStatement())(_.execute(statement))
       )
     }.void
 
   private def queryString(dataSource: HikariDataSource, query: String): IO[String] =
     IO.blocking {
-      Using.resource(dataSource.getConnection) { c =>
-        Using.resource(c.createStatement().executeQuery(query)) { rows =>
+      Using.resource(dataSource.getConnection) { connection =>
+        Using.resource(connection.createStatement().executeQuery(query)) { rows =>
           assert(rows.next(), query)
           rows.getString(1)
         }

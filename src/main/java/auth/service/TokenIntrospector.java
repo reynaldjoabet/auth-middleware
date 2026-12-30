@@ -79,8 +79,8 @@ public class TokenIntrospector {
             HTTPResponse httpResponse = httpRequest.send();
             TokenIntrospectionResponse response = TokenIntrospectionResponse.parse(httpResponse);
             return response.indicatesSuccess() && response.toSuccessResponse().isActive();
-        } catch (Exception e) {
-            log.warn("Token introspection failed; failing closed: {}", e.getMessage());
+        } catch (Exception failure) {
+            log.warn("Token introspection failed; failing closed: {}", failure.getMessage());
             return false;
         }
     }

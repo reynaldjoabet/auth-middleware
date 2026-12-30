@@ -98,11 +98,11 @@ object TokenVerification {
     val keys =
       try keySource.get(new JWKSelector(new JWKMatcher.Builder().build()), null)
       catch {
-        case e: Exception =>
+        case failure: Exception =>
           throw new IllegalStateException(
             s"Cannot fetch signing keys from ${accessTokenConfig.jwksUri} at startup; refusing to serve " +
               "without them",
-            e
+            failure
           )
       }
     if (keys.isEmpty)
@@ -125,10 +125,10 @@ object TokenVerification {
   ): JOSEObjectTypeVerifier[SecurityContext] = {
     def normalized(typ: String): String =
       typ.toLowerCase(java.util.Locale.ROOT).stripPrefix("application/")
-    val names = accepted.map(t => normalized(t.getType))
+    val names = accepted.map(objectType => normalized(objectType.getType))
     new JOSEObjectTypeVerifier[SecurityContext] {
       def verify(typ: JOSEObjectType, context: SecurityContext): Unit =
-        Option(typ).map(t => normalized(t.getType)) match {
+        Option(typ).map(objectType => normalized(objectType.getType)) match {
           case Some(name) if names.contains(name) => ()
           case Some(name)                         => throw new BadJOSEException(s"JOSE header typ $name not accepted")
           case None                               => throw new BadJOSEException("JOSE header typ missing")
@@ -178,11 +178,12 @@ object TokenVerification {
     */
   def failureOf(error: Throwable): Option[(AuthError, String)] =
     error match {
-      case e: ParseException     => Some((AuthError.InvalidToken.Malformed, e.getMessage))
-      case e: BadJOSEException   => Some((AuthError.InvalidToken.Rejected, e.getMessage))
-      case e: KeySourceException => Some((AuthError.ValidationUnavailable, e.getMessage))
-      case e: JOSEException      => Some((AuthError.InvalidToken.Rejected, e.getMessage))
-      case _                     => None
+      case failure: ParseException     => Some((AuthError.InvalidToken.Malformed, failure.getMessage))
+      case failure: BadJOSEException   => Some((AuthError.InvalidToken.Rejected, failure.getMessage))
+      case failure: KeySourceException =>
+        Some((AuthError.ValidationUnavailable, failure.getMessage))
+      case failure: JOSEException => Some((AuthError.InvalidToken.Rejected, failure.getMessage))
+      case _                      => None
     }
 
   /**
@@ -200,7 +201,7 @@ object TokenVerification {
       val maxTtlNanos = accessTokenConfig.verifiedTokenCacheMaxTtl.toNanos
       val sized       = Caffeine.newBuilder().maximumSize(accessTokenConfig.verifiedTokenCacheMaxEntries)
       stats
-        .fold(sized)(s => sized.recordStats(() => s))
+        .fold(sized)(statsCounter => sized.recordStats(() => statsCounter))
         .expireAfter(new Expiry[String, AuthContext] {
           def expireAfterCreate(key: String, context: AuthContext, now: Long): Long = {
             val remainingMillis = context.expiresAt.toEpochMilli - System.currentTimeMillis()
@@ -241,13 +242,17 @@ object TokenVerification {
       // Nimbus via `accessTokenConfig.requiredClaims`.
       sub <- Option(claims.getSubject)
                .toRight((AuthError.InvalidToken.Rejected, "missing sub claim"))
-      subject <- Subject.either(sub).left.map(m => (AuthError.InvalidToken.Rejected, m))
+      subject <- Subject
+                   .either(sub)
+                   .left
+                   .map(validationMessage => (AuthError.InvalidToken.Rejected, validationMessage))
       tokenId <- Option(claims.getJWTID) match {
-                   case None    => Right(None)
-                   case Some(j) =>
-                     ReceivedJwtId.either(j) match {
-                       case Right(id) => Right(Some(id))
-                       case Left(m)   => Left((AuthError.InvalidToken.Rejected, m))
+                   case None             => Right(None)
+                   case Some(rawTokenId) =>
+                     ReceivedJwtId.either(rawTokenId) match {
+                       case Right(id)               => Right(Some(id))
+                       case Left(validationMessage) =>
+                         Left((AuthError.InvalidToken.Rejected, validationMessage))
                      }
                  }
       // `exp` is in the default requiredClaims, but that set is
@@ -258,9 +263,10 @@ object TokenVerification {
       // Fail closed on a present-but-malformed cnf: never silently downgrade a
       // sender-constrained token to an unbound one.
       confirmation <- confirmationOf(claims) match {
-                        case Confirmation.Unbound    => Right(None)
-                        case Confirmation.Bound(c)   => Right(Some(c))
-                        case Confirmation.Invalid(r) => Left((AuthError.InvalidToken.Rejected, r))
+                        case Confirmation.Unbound                  => Right(None)
+                        case Confirmation.Bound(confirmationClaim) => Right(Some(confirmationClaim))
+                        case Confirmation.Invalid(rejectionReason) =>
+                          Left((AuthError.InvalidToken.Rejected, rejectionReason))
                       }
       // RFC 8693: a present-but-malformed act would hide who is acting on the
       // subject's behalf, so it fails the token, like a malformed cnf.
@@ -271,7 +277,7 @@ object TokenVerification {
                      .parse(value)
                      .map(Some(_))
                      .left
-                     .map(r => (AuthError.InvalidToken.Rejected, r))
+                     .map(rejectionReason => (AuthError.InvalidToken.Rejected, rejectionReason))
                }
       // RFC 9396: a malformed entry cannot be enforced, and skipping it could
       // let a route that requires a grant see a different one.
@@ -281,7 +287,7 @@ object TokenVerification {
                      AuthorizationDetail
                        .parseAll(value)
                        .left
-                       .map(r => (AuthError.InvalidToken.Rejected, r))
+                       .map(rejectionReason => (AuthError.InvalidToken.Rejected, rejectionReason))
                  }
     } yield AuthContext(
       subject = subject,
@@ -309,16 +315,16 @@ object TokenVerification {
     val jkt = Option(JWKThumbprintConfirmation.parse(claims)).map(_.getValue.toString)
     val x5t = Option(X509CertificateConfirmation.parse(claims)).map(_.getValue.toString)
     (jkt, x5t) match {
-      case (None, None)    => Confirmation.Unbound
-      case (Some(j), None) =>
-        JwkThumbprint.option(j) match {
-          case Some(t) => Confirmation.Bound(ConfirmationClaim.DPoP(t))
-          case None    => Confirmation.Invalid("cnf.jkt is not a valid base64url SHA-256 thumbprint")
+      case (None, None)             => Confirmation.Unbound
+      case (Some(rawTokenId), None) =>
+        JwkThumbprint.option(rawTokenId) match {
+          case Some(thumbprint) => Confirmation.Bound(ConfirmationClaim.DPoP(thumbprint))
+          case None             => Confirmation.Invalid("cnf.jkt is not a valid base64url SHA-256 thumbprint")
         }
-      case (None, Some(c)) =>
-        CertificateThumbprint.option(c) match {
-          case Some(t) => Confirmation.Bound(ConfirmationClaim.MutualTls(t))
-          case None    =>
+      case (None, Some(rawThumbprint)) =>
+        CertificateThumbprint.option(rawThumbprint) match {
+          case Some(thumbprint) => Confirmation.Bound(ConfirmationClaim.MutualTls(thumbprint))
+          case None             =>
             Confirmation.Invalid("cnf.x5t#S256 is not a valid base64url SHA-256 thumbprint")
         }
       case (Some(_), Some(_)) => Confirmation.Invalid("cnf carries both jkt and x5t#S256")
@@ -327,8 +333,8 @@ object TokenVerification {
 
   private def stringClaim(claims: JWTClaimsSet, name: String): Option[String] =
     claims.getClaim(name) match {
-      case s: String => Some(s)
-      case _         => None
+      case claimValue: String => Some(claimValue)
+      case _                  => None
     }
 
   private def dateClaim(claims: JWTClaimsSet, name: String): Option[java.time.Instant] =
@@ -340,11 +346,12 @@ object TokenVerification {
   // raw, unrefined candidates; `ScopeToken.option` refines each and drops malformed.
   private def rawScopeTokens(claims: JWTClaimsSet): List[String] =
     claims.getClaim("scope") match {
-      case s: String => s.split(' ').iterator.filter(_.nonEmpty).toList
-      case _         =>
+      case claimValue: String => claimValue.split(' ').iterator.filter(_.nonEmpty).toList
+      case _                  =>
         claims.getClaim("scp") match {
-          case l: java.util.List[?] => l.asScala.collect { case s: String => s }.toList
-          case _                    => Nil
+          case claimValues: java.util.List[?] =>
+            claimValues.asScala.collect { case claimValue: String => claimValue }.toList
+          case _ => Nil
         }
     }
 

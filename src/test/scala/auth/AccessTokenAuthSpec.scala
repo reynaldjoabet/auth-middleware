@@ -135,11 +135,13 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
     ).orNotFound
 
   private def get(path: String, token: Option[String]): Request[IO] = {
-    val req = Request[IO](
+    val httpRequest = Request[IO](
       Method.GET,
       uri"/".withPath(org.http4s.Uri.Path.unsafeFromString(path))
     )
-    token.fold(req)(t => req.putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, t))))
+    token.fold(httpRequest)(bearerToken =>
+      httpRequest.putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, bearerToken)))
+    )
   }
 
   private def payment(token: String) =
@@ -184,10 +186,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   }
 
   test("401 invalid_token for a non-Bearer scheme") {
-    val req = get("/accounts", None).putHeaders(
+    val httpRequest = get("/accounts", None).putHeaders(
       Authorization(BasicCredentials("u", "p"))
     )
-    app.run(req).map { response =>
+    app.run(httpRequest).map { response =>
       assertEquals(response.status, Status.Unauthorized)
       val challenge =
         response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
@@ -215,11 +217,11 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   }
 
   test("403 insufficient_scope when the token lacks a required scope") {
-    val req = Request[IO](Method.POST, uri"/payments")
+    val httpRequest = Request[IO](Method.POST, uri"/payments")
       .putHeaders(
         Authorization(Credentials.Token(AuthScheme.Bearer, sign(claims())))
       )
-    paymentsApp.run(req).map { response =>
+    paymentsApp.run(httpRequest).map { response =>
       assertEquals(response.status, Status.Forbidden)
       val challenge =
         response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
@@ -229,10 +231,10 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   }
 
   test("200 when the token carries the required scope") {
-    val token = sign(claims(scope = Some("payments:write accounts:read")))
-    val req   = Request[IO](Method.POST, uri"/payments")
+    val token       = sign(claims(scope = Some("payments:write accounts:read")))
+    val httpRequest = Request[IO](Method.POST, uri"/payments")
       .putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, token)))
-    paymentsApp.run(req).map(response => assertEquals(response.status, Status.Ok))
+    paymentsApp.run(httpRequest).map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("requireScopes with no required scopes admits any authenticated token") {
@@ -246,17 +248,17 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   }
 
   test("200 when the token carries all of several required scopes") {
-    val token = sign(claims(scope = Some("accounts:read payments:write")))
-    val req   = Request[IO](Method.POST, uri"/payments")
+    val token       = sign(claims(scope = Some("accounts:read payments:write")))
+    val httpRequest = Request[IO](Method.POST, uri"/payments")
       .putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, token)))
-    multiScopeApp.run(req).map(response => assertEquals(response.status, Status.Ok))
+    multiScopeApp.run(httpRequest).map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("403 when the token is missing one of several required scopes") {
-    val token = sign(claims(scope = Some("payments:write")))
-    val req   = Request[IO](Method.POST, uri"/payments")
+    val token       = sign(claims(scope = Some("payments:write")))
+    val httpRequest = Request[IO](Method.POST, uri"/payments")
       .putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, token)))
-    multiScopeApp.run(req).map { response =>
+    multiScopeApp.run(httpRequest).map { response =>
       assertEquals(response.status, Status.Forbidden)
       val challenge =
         response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
@@ -288,11 +290,11 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   test(
     "400 invalid_request when the access token is sent in the query string"
   ) {
-    val req = Request[IO](
+    val httpRequest = Request[IO](
       Method.GET,
       uri"/accounts".withQueryParam("access_token", sign(claims()))
     )
-    app.run(req).map { response =>
+    app.run(httpRequest).map { response =>
       assertEquals(response.status, Status.BadRequest)
       val challenge =
         response.headers.get(ci"WWW-Authenticate").map(_.head.value).getOrElse("")
@@ -303,13 +305,13 @@ class AccessTokenAuthSpec extends CatsEffectSuite {
   test(
     "400 invalid_request when multiple Authorization headers are presented"
   ) {
-    val req = get("/accounts", None).withHeaders(
+    val httpRequest = get("/accounts", None).withHeaders(
       org.http4s.Headers(
         org.http4s.Header.Raw(ci"Authorization", s"Bearer ${sign(claims())}"),
         org.http4s.Header.Raw(ci"Authorization", s"Bearer ${sign(claims())}")
       )
     )
-    app.run(req).map(response => assertEquals(response.status, Status.BadRequest))
+    app.run(httpRequest).map(response => assertEquals(response.status, Status.BadRequest))
   }
 
   test("authentication error responses carry Cache-Control: no-store") {

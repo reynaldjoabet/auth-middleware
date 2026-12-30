@@ -79,7 +79,9 @@ final case class AuthContext(
     * `None` when absent or blank.
     */
   lazy val tenant: Option[TenantId] =
-    Option(claims.getClaim("tenant")).collect { case s: String => s }.flatMap(TenantId.option)
+    Option(claims.getClaim("tenant"))
+      .collect { case claimValue: String => claimValue }
+      .flatMap(TenantId.option)
 
   /**
     * The `iat` claim: when the token was issued. Compared against subject-wide revocations, which
@@ -103,7 +105,9 @@ final case class AuthContext(
   override def toString: String =
     s"AuthContext(subject=$subject, clientId=$clientId, scopes=$scopes, tokenId=$tokenId, " +
       s"expiresAt=$expiresAt, acr=$acr, senderConstrained=$isSenderConstrained" +
-      actor.fold("")(a => s", actor=${a.chain.map(_.id).mkString(" <- ")}") + ")"
+      actor.fold("")(currentActor =>
+        s", actor=${currentActor.chain.map(_.id).mkString(" <- ")}"
+      ) + ")"
 
 }
 
@@ -111,9 +115,10 @@ object AuthContext {
 
   private def rolesOf(claims: JWTClaimsSet): Set[Role] =
     (claims.getClaim("roles") match {
-      case list: java.util.List[?] => list.asScala.collect { case s: String => s }.toList
-      case single: String          => List(single)
-      case _                       => Nil
+      case list: java.util.List[?] =>
+        list.asScala.collect { case claimValue: String => claimValue }.toList
+      case single: String => List(single)
+      case _              => Nil
     }).flatMap(Role.option).toSet
 
   /**
@@ -125,6 +130,8 @@ object AuthContext {
     * scope) if your AS sets `sub = client_id` on user tokens.
     */
   val userPresent: AuthContext => Boolean = context =>
-    !context.clientId.exists(c => (c.value: String) == (context.subject.value: String))
+    !context.clientId.exists(clientId =>
+      (clientId.value: String) == (context.subject.value: String)
+    )
 
 }

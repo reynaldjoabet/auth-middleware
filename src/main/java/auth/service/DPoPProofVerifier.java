@@ -92,8 +92,8 @@ public class DPoPProofVerifier {
         SignedJWT proof;
         try {
             proof = SignedJWT.parse(proofHeader);
-        } catch (ParseException e) {
-            log.debug("Malformed DPoP proof: {}", e.getMessage());
+        } catch (ParseException failure) {
+            log.debug("Malformed DPoP proof: {}", failure.getMessage());
             return DPoPResult.fail("invalid_dpop_proof", "Malformed DPoP proof token");
         }
 
@@ -110,8 +110,8 @@ public class DPoPProofVerifier {
         try {
             jkt = jwk.computeThumbprint().toString();
             nonce = proof.getJWTClaimsSet().getStringClaim("nonce");
-        } catch (JOSEException | ParseException e) {
-            log.debug("DPoP proof rejected while reading key/claims: {}", e.getMessage());
+        } catch (JOSEException | ParseException failure) {
+            log.debug("DPoP proof rejected while reading key/claims: {}", failure.getMessage());
             return DPoPResult.fail("invalid_dpop_proof", "Invalid DPoP proof token");
         }
 
@@ -125,16 +125,16 @@ public class DPoPProofVerifier {
                     cnf,
                     nonce == null ? null : new Nonce(nonce));
             return DPoPResult.ok(jkt, nonce);
-        } catch (InvalidDPoPProofException e) {
+        } catch (InvalidDPoPProofException failure) {
             // detail stays in the logs; the client-visible description is fixed
             // (Nimbus messages can echo htu/htm and claim values)
-            log.debug("DPoP proof rejected: {}", e.getMessage());
+            log.debug("DPoP proof rejected: {}", failure.getMessage());
             return DPoPResult.fail("invalid_dpop_proof", "Invalid DPoP proof");
-        } catch (AccessTokenValidationException e) {
-            log.debug("DPoP access token binding rejected: {}", e.getMessage());
+        } catch (AccessTokenValidationException failure) {
+            log.debug("DPoP access token binding rejected: {}", failure.getMessage());
             return DPoPResult.fail("invalid_token", "Access token binding failed");
-        } catch (JOSEException e) {
-            log.debug("DPoP proof signature rejected: {}", e.getMessage());
+        } catch (JOSEException failure) {
+            log.debug("DPoP proof signature rejected: {}", failure.getMessage());
             return DPoPResult.fail("invalid_dpop_proof", "DPoP proof signature verification failed");
         }
     }

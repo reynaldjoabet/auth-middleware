@@ -22,9 +22,9 @@ public class AuthenticatedAction extends Action<Authenticated> {
     }
 
     @Override
-    public CompletionStage<play.mvc.Result> call(Http.Request req) {
+    public CompletionStage<play.mvc.Result> call(Http.Request request) {
         // The pipeline only adds attrs, so a Request in yields a Request out.
         return authenticator.authenticate(
-                req, false, false, rh -> delegate.call((Http.Request) rh));
+                request, false, false, rh -> delegate.call((Http.Request) rh));
     }
 }

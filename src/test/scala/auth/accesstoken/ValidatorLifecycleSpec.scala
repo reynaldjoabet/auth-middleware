@@ -27,8 +27,8 @@ class ValidatorLifecycleSpec extends CatsEffectSuite {
       .use_
       .attempt
       .map {
-        case Left(e: IllegalStateException) =>
-          assert(e.getMessage.contains("127.0.0.1:1/jwks"), e.getMessage)
+        case Left(failure: IllegalStateException) =>
+          assert(failure.getMessage.contains("127.0.0.1:1/jwks"), failure.getMessage)
         case other => fail(s"expected a boot failure, got $other")
       }
   }

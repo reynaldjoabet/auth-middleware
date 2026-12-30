@@ -55,8 +55,8 @@ class DpopVerifierSpec extends DpopBaseSuite {
       Mtls.parsePem(clientCertPem).getOrElse(fail("test cert must parse"))
     )
     val token = sign(mtlsBoundClaims(x5t))
-    app().use { a =>
-      a.run(dpopRequest(token, "unused-proof")).map { response =>
+    app().use { httpApp =>
+      httpApp.run(dpopRequest(token, "unused-proof")).map { response =>
         assertEquals(response.status, Status.Unauthorized)
         assert(
           challengeOf(response).contains("""error="invalid_token""""),
@@ -146,21 +146,21 @@ class DpopVerifierSpec extends DpopBaseSuite {
   }
 
   test("rejects a missing DPoP proof header") {
-    val token = sign(dpopBoundClaims())
-    val req   = Request[IO](Method.GET, accountsUri)
+    val token       = sign(dpopBoundClaims())
+    val httpRequest = Request[IO](Method.GET, accountsUri)
       .putHeaders(org.http4s.Header.Raw(ci"Authorization", s"DPoP $token"))
-    app().use(_.run(req).flatMap(assertDpopRejected))
+    app().use(_.run(httpRequest).flatMap(assertDpopRejected))
   }
 
   test("rejects multiple DPoP proof headers") {
-    val token = sign(dpopBoundClaims())
-    val proof = dpopProof("GET", accountsUri.renderString, token)
-    val req   = Request[IO](Method.GET, accountsUri).putHeaders(
+    val token       = sign(dpopBoundClaims())
+    val proof       = dpopProof("GET", accountsUri.renderString, token)
+    val httpRequest = Request[IO](Method.GET, accountsUri).putHeaders(
       org.http4s.Header.Raw(ci"Authorization", s"DPoP $token"),
       org.http4s.Header.Raw(ci"DPoP", proof),
       org.http4s.Header.Raw(ci"DPoP", proof)
     )
-    app().use(_.run(req).flatMap(assertDpopRejected))
+    app().use(_.run(httpRequest).flatMap(assertDpopRejected))
   }
 
   test("rejects an oversized DPoP proof before parsing") {
@@ -170,8 +170,8 @@ class DpopVerifierSpec extends DpopBaseSuite {
 
   test("rejects a DPoP-bound token presented as Bearer (binding downgrade)") {
     val token = sign(dpopBoundClaims())
-    app().use { a =>
-      a.run(bearerRequest(token)).map { response =>
+    app().use { httpApp =>
+      httpApp.run(bearerRequest(token)).map { response =>
         assertEquals(response.status, Status.Unauthorized)
         assert(
           challengeOf(response).contains("""error="invalid_token""""),
@@ -213,8 +213,8 @@ class DpopVerifierSpec extends DpopBaseSuite {
 
   test("Required policy rejects plain bearer tokens") {
     val token = sign(claims())
-    app(SenderConstraintPolicy.Required).use { a =>
-      a.run(bearerRequest(token)).map { response =>
+    app(SenderConstraintPolicy.Required).use { httpApp =>
+      httpApp.run(bearerRequest(token)).map { response =>
         assertEquals(response.status, Status.Unauthorized)
         assert(
           challengeOf(response).contains("sender-constrained"),
@@ -244,8 +244,8 @@ class DpopVerifierSpec extends DpopBaseSuite {
   }
 
   test("the missing-credentials challenge advertises both Bearer and DPoP") {
-    app().use { a =>
-      a.run(Request[IO](Method.GET, accountsUri)).map { response =>
+    app().use { httpApp =>
+      httpApp.run(Request[IO](Method.GET, accountsUri)).map { response =>
         assertEquals(response.status, Status.Unauthorized)
         assert(
           challengeOf(response).contains("""Bearer realm="api""""),
@@ -305,25 +305,27 @@ class DpopVerifierSpec extends DpopBaseSuite {
   }
 
   test("rejects a proof with no jti") {
-    assertProofRejected(t => proofWith(t, jti = false))
+    assertProofRejected(accessToken => proofWith(accessToken, jti = false))
   }
   test("rejects a proof with no htm") {
-    assertProofRejected(t => proofWith(t, htm = false))
+    assertProofRejected(accessToken => proofWith(accessToken, htm = false))
   }
   test("rejects a proof with no htu") {
-    assertProofRejected(t => proofWith(t, htu = false))
+    assertProofRejected(accessToken => proofWith(accessToken, htu = false))
   }
   test("rejects a proof with no iat") {
-    assertProofRejected(t => proofWith(t, iat = false))
+    assertProofRejected(accessToken => proofWith(accessToken, iat = false))
   }
   test("rejects a proof with no ath (would unbind it from the access token)") {
-    assertProofRejected(t => proofWith(t, ath = false))
+    assertProofRejected(accessToken => proofWith(accessToken, ath = false))
   }
 
   test("sanity: proofWith with all claims present is accepted") {
     val token = sign(dpopBoundClaims())
     app().use(
-      _.run(dpopRequest(token, proofWith(token))).map(r => assertEquals(r.status, Status.Ok))
+      _.run(dpopRequest(token, proofWith(token))).map(response =>
+        assertEquals(response.status, Status.Ok)
+      )
     )
   }
 
@@ -428,7 +430,7 @@ class DpopVerifierSpec extends DpopBaseSuite {
     }
     node(Some(brokenDpopJtiStore)).use(
       _.run(dpopRequest(token, proof))
-        .map(r => assertEquals(r.status, Status.ServiceUnavailable))
+        .map(response => assertEquals(response.status, Status.ServiceUnavailable))
     )
   }
 

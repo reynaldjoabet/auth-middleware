@@ -116,7 +116,8 @@ class PostgresStoresSpec extends CatsEffectSuite {
       .shuffle(jtis ++ jtis ++ jtis)
       .parTraverse(jti => dpopJtiStore.markUsed(jti, 1.minute).map(jti -> _))
       .map { results =>
-        val wins = results.groupMapReduce(_._1)(r => if (r._2) 1 else 0)(_ + _)
+        val wins =
+          results.groupMapReduce(_._1)(attemptResult => if (attemptResult._2) 1 else 0)(_ + _)
         assertEquals(wins.values.toSet, Set(1))
       }
   }
@@ -215,7 +216,10 @@ class PostgresStoresSpec extends CatsEffectSuite {
                 ).parTupled
       } yield {
         val (first, second) = (wins._1, wins._2.reverse)
-        assert(first.zip(second).forall((x, y) => x != y), "each nonce has exactly one winner")
+        assert(
+          first.zip(second).forall((firstWon, secondWon) => firstWon != secondWon),
+          "each nonce has exactly one winner"
+        )
       }
     }
   }
@@ -237,8 +241,8 @@ class PostgresStoresSpec extends CatsEffectSuite {
 
   test("with every session busy, a call fails with a timeout instead of waiting") {
     val short = settings.copy(commandTimeout = 200.millis)
-    (poolOf(sessions = 1, timeout = 200.millis) >>= (p =>
-      Stores.resource[IO](p, short).tupleLeft(p)
+    (poolOf(sessions = 1, timeout = 200.millis) >>= (sessionPool =>
+      Stores.resource[IO](sessionPool, short).tupleLeft(sessionPool)
     ))
       .use { (busy, stores) =>
         for {
@@ -259,8 +263,8 @@ class PostgresStoresSpec extends CatsEffectSuite {
   test("statement_timeout ends a stalled statement, so its session serves again") {
     val stall = sql"SELECT true FROM pg_sleep(5)".query(bool)
     val short = settings.copy(commandTimeout = 200.millis)
-    (poolOf(sessions = 1, timeout = 200.millis) >>= (p =>
-      Stores.resource[IO](p, short).tupleLeft(p)
+    (poolOf(sessions = 1, timeout = 200.millis) >>= (sessionPool =>
+      Stores.resource[IO](sessionPool, short).tupleLeft(sessionPool)
     ))
       .use { (oneSessionPool, stores) =>
         for {

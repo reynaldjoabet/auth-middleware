@@ -25,8 +25,9 @@ object AuthChallenge {
   def of(authError: AuthError, realm: String, dpopAlgs: Option[String]): AuthChallenge = {
     def bearer(params: String): String               = s"""Bearer realm="$realm"$params"""
     def withDpopChallenge(challenge: String): String =
-      (challenge :: dpopAlgs.map(a => s"""DPoP algs="$a"""").toList).mkString(", ")
-    val algsParam = dpopAlgs.fold("")(a => s""", algs="$a"""")
+      (challenge :: dpopAlgs.map(algorithms => s"""DPoP algs="$algorithms"""").toList)
+        .mkString(", ")
+    val algsParam = dpopAlgs.fold("")(algorithms => s""", algs="$algorithms"""")
 
     authError match {
       case AuthError.MissingToken =>
@@ -93,7 +94,7 @@ object AuthChallenge {
         // guaranteed by the type — no runtime clamp needed.
         val acrParam =
           if (acrValues.isEmpty) "" else s""", acr_values="${acrValues.mkString(" ")}""""
-        val maxAgeParam = maxAge.fold("")(m => s", max_age=${m.value}")
+        val maxAgeParam = maxAge.fold("")(maximumAge => s", max_age=${maximumAge.value}")
         challenge(
           401,
           bearer(

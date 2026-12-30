@@ -37,8 +37,8 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
       calls: Ref[IO, Int],
       respond: String => IO[Response[IO]]
   ): Client[IO] =
-    Client.fromHttpApp(HttpApp[IO] { req =>
-      val authorized = req.headers.get[Authorization].exists {
+    Client.fromHttpApp(HttpApp[IO] { httpRequest =>
+      val authorized = httpRequest.headers.get[Authorization].exists {
         case Authorization(BasicCredentials(user, secret)) =>
           user == "rs-client" && secret == "s3cret"
         case _ => false
@@ -46,7 +46,7 @@ class TokenIntrospectionSpec extends CatsEffectSuite {
       calls.update(_ + 1) *> {
         if (!authorized) IO.pure(Response[IO](Status.Unauthorized))
         else
-          req
+          httpRequest
             .as[UrlForm]
             .flatMap(form => respond(form.getFirst("token").getOrElse("")))
       }

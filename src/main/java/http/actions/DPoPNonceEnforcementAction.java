@@ -28,21 +28,21 @@ public class DPoPNonceEnforcementAction extends Action<RequireDPoPNonce> {
     }
 
     @Override
-    public CompletionStage<play.mvc.Result> call(Http.Request req) {
+    public CompletionStage<play.mvc.Result> call(Http.Request request) {
 
-        if (req.attrs().getOptional(OAuthAttrs.IS_DPOP_BOUND).isEmpty()) {
+        if (request.attrs().getOptional(OAuthAttrs.IS_DPOP_BOUND).isEmpty()) {
             return CompletableFuture.completedFuture(
                     Results.unauthorized().withHeader(Http.HeaderNames.WWW_AUTHENTICATE,
                             "Bearer error=\"invalid_token\", error_description=\"No token claims found — "
                                     + "@RequireOAuth2 must precede @RequireDPoPNonce\""));
         }
 
-        boolean nonceOk = req.attrs().getOptional(OAuthAttrs.DPOP_NONCE_OK).orElse(false);
+        boolean nonceOk = request.attrs().getOptional(OAuthAttrs.DPOP_NONCE_OK).orElse(false);
         if (!nonceOk) {
             return CompletableFuture.completedFuture(
                     authenticator.nonceChallenge("Missing 'nonce' value."));
         }
 
-        return delegate.call(req);
+        return delegate.call(request);
     }
 }

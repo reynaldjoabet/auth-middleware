@@ -373,9 +373,9 @@ final case class IntrospectionSettings(
           val jwk =
             try JWK.parse(required(privateKey, "private-key").value)
             catch {
-              case e: java.text.ParseException =>
+              case parseFailure: java.text.ParseException =>
                 throw new IllegalArgumentException(
-                  s"auth.introspection.private-key is not a JWK: ${e.getMessage}"
+                  s"auth.introspection.private-key is not a JWK: ${parseFailure.getMessage}"
                 )
             }
           IntrospectionClient.SignedAssertion(id, PrivateKeyJwt(jwk, issuer))

@@ -107,8 +107,8 @@ object TokenIntrospection {
       client: Client[F]
   ): F[TokenIntrospection[F]] =
     Async[F].delay {
-      val exchange = introspectionConfig.exchange
-      val cache    = Option.when(introspectionConfig.cacheTtl > Duration.Zero)(
+      val exchange    = introspectionConfig.exchange
+      val resultCache = Option.when(introspectionConfig.cacheTtl > Duration.Zero)(
         Caffeine
           .newBuilder()
           .expireAfterWrite(
@@ -118,41 +118,40 @@ object TokenIntrospection {
           .build[String, Result]()
       )
 
-      val inFlight = new ConcurrentHashMap[String, Deferred[F, Result]]()
+      val inFlightChecks = new ConcurrentHashMap[String, Deferred[F, Result]]()
 
       new TokenIntrospection[F] {
 
         def check(rawToken: String): F[Result] =
           Async[F]
             .delay {
-              val key = TokenVerification.tokenKey(rawToken)
-              (key, cache.flatMap(c => Option(c.getIfPresent(key))))
+              val tokenKey = TokenVerification.tokenKey(rawToken)
+              (tokenKey, resultCache.flatMap(cache => Option(cache.getIfPresent(tokenKey))))
             }
             .flatMap {
-              case (_, Some(cached)) => cached.pure[F]
-              case (key, None)       => coalesced(key, rawToken)
+              case (_, Some(cachedResult)) => cachedResult.pure[F]
+              case (tokenKey, None)        => coalesced(tokenKey, rawToken)
             }
 
-        // The first caller for `key` becomes the leader and does the round
-        // trip; the rest await its Deferred. The leader always completes it
-        // (Unavailable if cancelled — followers then fail closed, not hang)
-        // and always clears the slot.
-        private def coalesced(key: String, rawToken: String): F[Result] =
-          Deferred[F, Result].flatMap { mine =>
-            Async[F].delay(Option(inFlight.putIfAbsent(key, mine))).flatMap {
-              case Some(leader) => leader.get
-              case None         =>
+        // The first caller registers a promise for this token. Concurrent callers await it.
+        // On failure or cancellation, complete the promise with Unavailable before removing it.
+        private def coalesced(tokenKey: String, rawToken: String): F[Result] =
+          Deferred[F, Result].flatMap { newPromise =>
+            Async[F].delay(Option(inFlightChecks.putIfAbsent(tokenKey, newPromise))).flatMap {
+              case Some(existingPromise) => existingPromise.get
+              case None                  =>
                 introspect(rawToken)
                   .flatTap {
-                    case definitive @ (Result.Active | Result.Inactive) =>
-                      Async[F].delay(cache.foreach(_.put(key, definitive)))
+                    case definitiveResult @ (Result.Active | Result.Inactive) =>
+                      Async[F].delay(resultCache.foreach(_.put(tokenKey, definitiveResult)))
                     case Result.Unavailable => Async[F].unit
                   }
                   .guaranteeCase {
-                    case Outcome.Succeeded(result) => result.flatMap(mine.complete).void
-                    case _                         => mine.complete(Result.Unavailable).void
+                    case Outcome.Succeeded(resultEffect) =>
+                      resultEffect.flatMap(newPromise.complete).void
+                    case _ => newPromise.complete(Result.Unavailable).void
                   }
-                  .guarantee(Async[F].delay(inFlight.remove(key, mine)).void)
+                  .guarantee(Async[F].delay(inFlightChecks.remove(tokenKey, newPromise)).void)
             }
           }
 
@@ -168,8 +167,8 @@ object TokenIntrospection {
             .flatMap(client.run(_).use { response =>
               response
                 .as[String]
-                .flatMap(body =>
-                  Async[F].blocking(exchange.readResponse(response.status.code, body))
+                .flatMap(responseBody =>
+                  Async[F].blocking(exchange.readResponse(response.status.code, responseBody))
                 )
             })
             .timeout(introspectionConfig.requestTimeout)

@@ -19,9 +19,9 @@ import play.mvc.Results;
 public class ResourceIndicatorAction extends Action<RequireResource> {
 
     @Override
-    public CompletionStage<Result> call(Http.Request req) {
+    public CompletionStage<Result> call(Http.Request request) {
 
-        Optional<Principal> principal = req.attrs().getOptional(SecurityAttrs.PRINCIPAL);
+        Optional<Principal> principal = request.attrs().getOptional(SecurityAttrs.PRINCIPAL);
         if (principal.isEmpty()) {
             return error("No token claims found — @RequireOAuth2 must precede @RequireResource");
         }
@@ -32,7 +32,7 @@ public class ResourceIndicatorAction extends Action<RequireResource> {
             return error("Token audience does not include this resource server");
         }
 
-        return delegate.call(req);
+        return delegate.call(request);
     }
 
     private static CompletionStage<Result> error(String desc) {

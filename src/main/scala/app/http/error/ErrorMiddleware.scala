@@ -34,8 +34,8 @@ object ErrorMiddleware {
         routes(req).value.handleErrorWith {
           case mf: MessageFailure =>
             mf.toHttpResponse[F](req.httpVersion).some.pure[F]
-          case t =>
-            onError(req, t).map { traceId =>
+          case failure =>
+            onError(req, failure).map { traceId =>
               Response[F](Status.InternalServerError)
                 .withEntity(
                   ProblemDetails(

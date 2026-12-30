@@ -36,8 +36,8 @@ final case class DpopConfig(
     "at least one DPoP algorithm must be allowed"
   )
   require(
-    allowedAlgorithms.forall(a =>
-      JWSAlgorithm.Family.EC.contains(a) || JWSAlgorithm.Family.RSA.contains(a)
+    allowedAlgorithms.forall(algorithm =>
+      JWSAlgorithm.Family.EC.contains(algorithm) || JWSAlgorithm.Family.RSA.contains(algorithm)
     ),
     "DPoP proof algorithms must be from the EC or RSA family; the Nimbus DPoP " +
       "verifier supports neither EdDSA nor HMAC (RFC 9449 §4.2 asymmetric only)"

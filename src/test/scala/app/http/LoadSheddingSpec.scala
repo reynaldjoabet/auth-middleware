@@ -49,9 +49,9 @@ class LoadSheddingSpec extends CatsEffectSuite {
       entered <- CountDownLatch[IO](1)
       release <- Deferred[IO, Unit]
       app     <- LoadShedding.limitInFlight[IO](1, Set("/health"), IO.unit)(
-               HttpApp[IO] { req =>
-                 if (req.uri.path.renderString == "/health") IO.pure(Response[IO](Status.Ok))
-                 else stalled(entered, release)(req)
+               HttpApp[IO] { request =>
+                 if (request.uri.path.renderString == "/health") IO.pure(Response[IO](Status.Ok))
+                 else stalled(entered, release)(request)
                }
              )
       held    <- app.run(me).start
@@ -74,10 +74,10 @@ class LoadSheddingSpec extends CatsEffectSuite {
       app   <- LoadShedding.limitInFlight[IO](1, Set.empty, IO.unit)(
                HttpApp[IO](_ => calls.update(_ + 1) *> IO.raiseError(new RuntimeException("boom")))
              )
-      _ <- app.run(me).attempt
-      _ <- app.run(me).attempt
-      n <- calls.get
-    } yield assertEquals(n, 2)
+      _         <- app.run(me).attempt
+      _         <- app.run(me).attempt
+      callCount <- calls.get
+    } yield assertEquals(callCount, 2)
   }
 
 }

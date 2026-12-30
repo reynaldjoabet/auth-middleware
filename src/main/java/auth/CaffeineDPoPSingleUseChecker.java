@@ -62,7 +62,7 @@ public class CaffeineDPoPSingleUseChecker implements SingleUseChecker<DPoPProofU
     cache =
         cacheBuilder
             .expireAfter(
-                Expiry.<String, DPoPProofUse>creating((k, v) -> Duration.ofSeconds(v.getMaxAge())))
+                Expiry.<String, DPoPProofUse>creating((cacheKey, proofUse) -> Duration.ofSeconds(proofUse.getMaxAge())))
             .build();
   }
 
@@ -101,8 +101,8 @@ public class CaffeineDPoPSingleUseChecker implements SingleUseChecker<DPoPProofU
     try {
       MessageDigest md = MessageDigest.getInstance("SHA-256");
       hash = md.digest(jti.getValue().getBytes(StandardCharsets.UTF_8));
-    } catch (NoSuchAlgorithmException e) {
-      throw new RuntimeException(e.getMessage(), e);
+    } catch (NoSuchAlgorithmException failure) {
+      throw new RuntimeException(failure.getMessage(), failure);
     }
 
     return Base64URL.encode(hash);

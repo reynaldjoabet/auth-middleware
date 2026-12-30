@@ -19,10 +19,10 @@ final class Secret(val value: String) {
 object Secret {
 
   given ConfigReader[Secret] =
-    ConfigReader[String].emap(s =>
-      if (s.isBlank)
+    ConfigReader[String].emap(secretValue =>
+      if (secretValue.isBlank)
         Left(CannotConvert("<redacted>", "Secret", "must not be blank"))
-      else Right(new Secret(s))
+      else Right(new Secret(secretValue))
     )
 
 }

@@ -79,7 +79,7 @@ object AccessTokenAuth {
     // Which check a token needs is [[SenderConstraint.of]], shared with the ZIO
     // service; this runs it.
     def senderConstraintCheck(
-        req: Request[F],
+        request: Request[F],
         tokenScheme: TokenScheme,
         token: String,
         context: AuthContext
@@ -93,12 +93,12 @@ object AccessTokenAuth {
               AuthError.InvalidToken.WrongScheme,
               "DPoP scheme used but DPoP is not enabled"
             )
-          )(_.verifyBinding(req, token, jkt))
+          )(_.verifyBinding(request, token, jkt))
         case SenderConstraint.Certificate(x5tS256) =>
           clientCertificates match {
             case None        => fail(Mtls.NoCertificateSource._1, Mtls.NoCertificateSource._2)
             case Some(certs) =>
-              certs.extract(req).flatMap(Mtls.verify(_, x5tS256).fold(fail(_, _), _ => pass))
+              certs.extract(request).flatMap(Mtls.verify(_, x5tS256).fold(fail(_, _), _ => pass))
           }
       }
 
@@ -113,8 +113,8 @@ object AccessTokenAuth {
     // it is layered per route by `requireScopes`, `requireAcr`, `requireUser`
     // and `requireFreshAuth`, which consume the `AuthContext` this produces.
     val authenticate: Kleisli[F, Request[F], Either[AuthError, AuthContext]] =
-      Kleisli { req =>
-        extractCredentials(req, dpopEnabled = dpopVerifier.isDefined) match {
+      Kleisli { request =>
+        extractCredentials(request, dpopEnabled = dpopVerifier.isDefined) match {
           case Left(err) =>
             events
               .authFailed(err, "no usable credentials on request")
@@ -122,13 +122,13 @@ object AccessTokenAuth {
           case Right((scheme, token)) =>
             (for {
               context <- EitherT(accessTokenValidator.validate(token))
-              _       <- EitherT(senderConstraintCheck(req, scheme, token, context))
+              _       <- EitherT(senderConstraintCheck(request, scheme, token, context))
             } yield context).value
         }
       }
 
     val onFailure: AuthedRoutes[AuthError, F] =
-      Kleisli(req => OptionT.pure[F](errorResponse(req.context, realm, dpopAlgs)))
+      Kleisli(request => OptionT.pure[F](errorResponse(request.context, realm, dpopAlgs)))
 
     val base = AuthMiddleware(authenticate, onFailure)
 
@@ -144,10 +144,10 @@ object AccessTokenAuth {
       case None           => base
       case Some(verifier) =>
         routes =>
-          Kleisli { (req: Request[F]) =>
-            base(routes)(req).semiflatMap { response =>
+          Kleisli { (request: Request[F]) =>
+            base(routes)(request).semiflatMap { response =>
               if (
-                !usesDpopScheme(req) ||
+                !usesDpopScheme(request) ||
                 response.headers.get(DpopNonceHeader).isDefined
               )
                 response.pure[F]
@@ -155,9 +155,9 @@ object AccessTokenAuth {
                 // The request itself already succeeded or failed on its own
                 // merits; failing to mint its rotation nonce must not change
                 // that. The client simply gets a challenge on its next call.
-                verifier.nextNonce(req).attempt.map {
-                  case Right(Some(n)) =>
-                    response.putHeaders(Header.Raw(DpopNonceHeader, n.value: String))
+                verifier.nextNonce(request).attempt.map {
+                  case Right(Some(nextNonce)) =>
+                    response.putHeaders(Header.Raw(DpopNonceHeader, nextNonce.value: String))
                   case Right(None) | Left(_) => response
                 }
             }
@@ -167,17 +167,17 @@ object AccessTokenAuth {
 
   private val DpopNonceHeader = ci"DPoP-Nonce"
 
-  private def usesDpopScheme[F[_]](req: Request[F]): Boolean =
-    tokenCredentials(req).flatten.exists(_._1.equalsIgnoreCase("DPoP"))
+  private def usesDpopScheme[F[_]](request: Request[F]): Boolean =
+    tokenCredentials(request).flatten.exists(_._1.equalsIgnoreCase("DPoP"))
 
   /**
     * The request's `Authorization` credentials as `(scheme, token68)` — see
     * [[CredentialExtraction.parseCredentials]].
     */
   private[auth] def tokenCredentials[F[_]](
-      req: Request[F]
+      request: Request[F]
   ): Option[Option[(String, String)]] =
-    req.headers
+    request.headers
       .get(Authorization.name)
       .map(_.head.value)
       .flatMap(CredentialExtraction.parseCredentials)
@@ -192,8 +192,8 @@ object AccessTokenAuth {
   )(
       routes: AuthedRoutes[AuthContext, F]
   ): AuthedRoutes[AuthContext, F] =
-    Kleisli { req =>
-      if (required.subsetOf(req.context.scopes)) routes(req)
+    Kleisli { request =>
+      if (required.subsetOf(request.context.scopes)) routes(request)
       else
         OptionT.pure[F](
           errorResponse(
@@ -221,8 +221,8 @@ object AccessTokenAuth {
       requirement: AuthorizationDetailRequirement,
       realm: String = "api"
   )(routes: AuthedRoutes[AuthContext, F]): AuthedRoutes[AuthContext, F] =
-    Kleisli { req =>
-      if (req.context.authorizationDetails.exists(requirement.isMetBy)) routes(req)
+    Kleisli { request =>
+      if (request.context.authorizationDetails.exists(requirement.isMetBy)) routes(request)
       else
         OptionT.pure[F](errorResponse(AuthError.InsufficientScope(Set.empty), realm, None))
     }
@@ -247,9 +247,9 @@ object AccessTokenAuth {
       routes: AuthedRoutes[AuthContext, F]
   ): AuthedRoutes[AuthContext, F] = {
     require(roles.nonEmpty || scopes.nonEmpty, "requireAnyRole needs at least one role or scope")
-    Kleisli { req =>
-      val context = req.context
-      if (roles.exists(context.hasRole) || scopes.exists(context.hasScope)) routes(req)
+    Kleisli { request =>
+      val context = request.context
+      if (roles.exists(context.hasRole) || scopes.exists(context.hasScope)) routes(request)
       else
         OptionT.pure[F](
           errorResponse(AuthError.InsufficientScope(scopes.map(_.value)), realm, None)
@@ -268,11 +268,11 @@ object AccessTokenAuth {
       tenantOf: AuthedRequest[F, AuthContext] => Option[String],
       realm: String = "api"
   )(routes: AuthedRoutes[AuthContext, F]): AuthedRoutes[AuthContext, F] =
-    Kleisli { req =>
-      tenantOf(req) match {
-        case None                                                         => routes(req)
-        case Some(target) if req.context.tenant.exists(_.value == target) => routes(req)
-        case Some(_)                                                      => OptionT.pure[F](errorResponse(AuthError.AccessDenied, realm, None))
+    Kleisli { request =>
+      tenantOf(request) match {
+        case None                                                             => routes(request)
+        case Some(target) if request.context.tenant.exists(_.value == target) => routes(request)
+        case Some(_)                                                          => OptionT.pure[F](errorResponse(AuthError.AccessDenied, realm, None))
       }
     }
 
@@ -293,14 +293,14 @@ object AccessTokenAuth {
       resourceOf: AuthedRequest[F, AuthContext] => authorization.AuthZen.Resource,
       realm: String = "api"
   )(routes: AuthedRoutes[AuthContext, F]): AuthedRoutes[AuthContext, F] =
-    Kleisli { req =>
-      val request = authorization.AuthZen.Request(
-        subject = authorization.AuthZen.subjectOf(req.context),
+    Kleisli { request =>
+      val authorizationRequest = authorization.AuthZen.Request(
+        subject = authorization.AuthZen.subjectOf(request.context),
         action = authorization.AuthZen.Action(action),
-        resource = resourceOf(req)
+        resource = resourceOf(request)
       )
-      OptionT(evaluator.evaluate(request).attempt.flatMap {
-        case Right(true)  => routes(req).value
+      OptionT(evaluator.evaluate(authorizationRequest).attempt.flatMap {
+        case Right(true)  => routes(request).value
         case Right(false) => errorResponse[F](AuthError.AccessDenied, realm, None).some.pure[F]
         case Left(_)      =>
           errorResponse[F](AuthError.ValidationUnavailable, realm, None).some.pure[F]
@@ -322,8 +322,8 @@ object AccessTokenAuth {
       isUserPresent: AuthContext => Boolean = AuthContext.userPresent,
       realm: String = "api"
   )(routes: AuthedRoutes[AuthContext, F]): AuthedRoutes[AuthContext, F] =
-    Kleisli { req =>
-      if (isUserPresent(req.context)) routes(req)
+    Kleisli { request =>
+      if (isUserPresent(request.context)) routes(request)
       else
         OptionT.pure[F](
           errorResponse(
@@ -352,13 +352,13 @@ object AccessTokenAuth {
     // at most once per request over a handful of values — a plain Seq.contains
     // is fine, no Set needed.
     val requiredAcrValues = (firstAcr +: otherAcrs).distinct
-    Kleisli { req =>
-      if (req.context.acr.exists(requiredAcrValues.contains)) routes(req)
+    Kleisli { request =>
+      if (request.context.acr.exists(requiredAcrValues.contains)) routes(request)
       else
         OptionT.pure[F](
           errorResponse(
             AuthError.InsufficientUserAuthentication(
-              requiredAcrValues.map(a => a.value: String),
+              requiredAcrValues.map(acrValue => acrValue.value: String),
               None
             ),
             realm,
@@ -379,14 +379,14 @@ object AccessTokenAuth {
       maxAge: MaxAuthAge,
       realm: String = "api"
   )(routes: AuthedRoutes[AuthContext, F]): AuthedRoutes[AuthContext, F] =
-    Kleisli { req =>
+    Kleisli { request =>
       OptionT
         .liftF(Clock[F].realTimeInstant.map { now =>
-          req.context.authTime
+          request.context.authTime
             .exists(at => !at.plusSeconds(maxAge.value.toLong).isBefore(now))
         })
         .flatMap { fresh =>
-          if (fresh) routes(req)
+          if (fresh) routes(request)
           else
             OptionT.pure[F](
               errorResponse(
@@ -418,12 +418,12 @@ object AccessTokenAuth {
     requireAcr(mfaAcr)(requireFreshAuth(maxAge, realm)(routes), realm)
 
   private def extractCredentials[F[_]](
-      req: Request[F],
+      request: Request[F],
       dpopEnabled: Boolean
   ): Either[AuthError, (TokenScheme, String)] =
     CredentialExtraction.extract(
-      tokenInQuery = req.uri.query.pairs.exists(_._1 == "access_token"),
-      authorization = req.headers.get(Authorization.name).fold(Nil)(_.toList.map(_.value)),
+      tokenInQuery = request.uri.query.pairs.exists(_._1 == "access_token"),
+      authorization = request.headers.get(Authorization.name).fold(Nil)(_.toList.map(_.value)),
       dpopEnabled = dpopEnabled
     )
 

@@ -68,9 +68,9 @@ object AuthZen {
     */
   def subjectOf(context: AuthContext): Subject = {
     val properties = JsonObject.fromIterable(
-      context.tenant.map(t => "tenant" -> Json.fromString(t.value)).toList ++
-        context.clientId.map(c => "client_id" -> Json.fromString(c.value)).toList ++
-        context.actor.map(a => "act" -> currentActor(a)).toList
+      context.tenant.map(tenantId => "tenant" -> Json.fromString(tenantId.value)).toList ++
+        context.clientId.map(clientId => "client_id" -> Json.fromString(clientId.value)).toList ++
+        context.actor.map(actor => "act" -> currentActor(actor)).toList
     )
     if (AuthContext.userPresent(context)) Subject("user", context.subject.value, properties)
     else Subject("client", context.clientId.fold(context.subject.value)(_.value), properties)
@@ -145,7 +145,8 @@ object AccessEvaluator {
     */
   def authZen[F[_]: Async](pdpConfig: PdpConfig, client: Client[F]): F[AccessEvaluator[F]] = {
     val url  = pdpConfig.endpoint.addPath("access/v1/evaluation")
-    val auth = pdpConfig.bearerToken.map(t => Authorization(Token(AuthScheme.Bearer, t)))
+    val auth =
+      pdpConfig.bearerToken.map(bearerToken => Authorization(Token(AuthScheme.Bearer, bearerToken)))
 
     val remote = new AccessEvaluator[F] {
       def evaluate(request: AuthZen.Request): F[Boolean] =

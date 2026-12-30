@@ -102,7 +102,9 @@ object Logging {
       val logger                    = scribe.Logger(className)
       if (logger.includes(level)) {
         val now  = java.lang.System.currentTimeMillis()
-        val data = annotations.map((k, v) => k -> (() => v)) ++
+        val data = annotations.map((annotationKey, annotationValue) =>
+          annotationKey -> (() => annotationValue)
+        ) ++
           spans.map(span => span.label -> (() => s"${now - span.startTime}ms"))
         val record = LogRecord
           .simple(

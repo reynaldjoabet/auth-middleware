@@ -146,8 +146,8 @@ class HotPathCachingSpec extends CatsEffectSuite {
     val calls = new AtomicInteger(0)
     val flaky = new TokenDenylist[IO] {
       def isRevoked(tokenId: String): IO[Boolean] =
-        IO(calls.incrementAndGet()).flatMap(n =>
-          if (n == 1) IO.raiseError(new RuntimeException("blip")) else IO.pure(false)
+        IO(calls.incrementAndGet()).flatMap(callNumber =>
+          if (callNumber == 1) IO.raiseError(new RuntimeException("blip")) else IO.pure(false)
         )
     }
     for {

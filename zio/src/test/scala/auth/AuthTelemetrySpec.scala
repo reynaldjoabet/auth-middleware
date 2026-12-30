@@ -52,8 +52,9 @@ object AuthTelemetrySpec extends ZIOSpecDefault {
           .filter(_.getName == metric)
           .flatMap(data =>
             data.getHistogramData.getPoints.asScala
-              .map(p => p.getAttributes.get(key) -> p.getCount) ++
-              data.getLongSumData.getPoints.asScala.map(p => p.getAttributes.get(key) -> p.getValue)
+              .map(metricPoint => metricPoint.getAttributes.get(key) -> metricPoint.getCount) ++
+              data.getLongSumData.getPoints.asScala
+                .map(metricPoint => metricPoint.getAttributes.get(key) -> metricPoint.getValue)
           )
           .toMap
       }

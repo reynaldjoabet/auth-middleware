@@ -76,8 +76,8 @@ object ServerTracing {
       Attribute("http.request.method", request.method.name),
       Attribute("url.path", request.uri.path.renderString)
     )
-    val scheme = request.uri.scheme.map(s => Attribute("url.scheme", s.value))
-    val host   = request.uri.host.map(h => Attribute("server.address", h.value))
+    val scheme = request.uri.scheme.map(uriScheme => Attribute("url.scheme", uriScheme.value))
+    val host   = request.uri.host.map(uriHost => Attribute("server.address", uriHost.value))
     // The correlation id a caller can quote in a support ticket, indexed
     // alongside the span so one lookup finds the other.
     val requestId =

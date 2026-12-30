@@ -112,19 +112,19 @@ record() { # scenario, wrk args...
 }
 
 summarize() { # scenario
-  local f="$OUT/$1.jfr"
+  local recordingPath="$OUT/$1.jfr"
   {
     echo "=== $1: hot methods (top frame, by samples)"
-    "$JFR" view --width 160 hot-methods "$f" 2>/dev/null | head -28
+    "$JFR" view --width 160 hot-methods "$recordingPath" 2>/dev/null | head -28
     echo
     echo "=== $1: allocation by site (sampled)"
-    "$JFR" view --width 160 allocation-by-site "$f" 2>/dev/null | head -22
+    "$JFR" view --width 160 allocation-by-site "$recordingPath" 2>/dev/null | head -22
     echo
     echo "=== $1: GC"
-    "$JFR" view --width 160 gc "$f" 2>/dev/null | head -12
+    "$JFR" view --width 160 gc "$recordingPath" 2>/dev/null | head -12
     echo
     echo "=== $1: lock contention"
-    "$JFR" view --width 160 contention-by-site "$f" 2>/dev/null | head -14
+    "$JFR" view --width 160 contention-by-site "$recordingPath" 2>/dev/null | head -14
   } >"$OUT/$1.txt"
   echo "  summary: $OUT/$1.txt"
 }

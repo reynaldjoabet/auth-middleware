@@ -32,37 +32,37 @@ public final class Principal {
         this.raw = raw;
     }
 
-    public boolean hasScope(String s) {
-        return scopes.contains(s);
+    public boolean hasScope(String scope) {
+        return scopes.contains(scope);
     }
 
-    public static Principal from(JWTClaimsSet c) throws ParseException {
+    public static Principal from(JWTClaimsSet claims) throws ParseException {
         Set<String> scopes = Collections.emptySet();
-        String scope = c.getStringClaim("scope");                  // RFC 9068: space-delimited
+        String scope = claims.getStringClaim("scope");                  // RFC 9068: space-delimited
         if (scope != null && !scope.isBlank()) {
             scopes = Arrays.stream(scope.trim().split("\\s+"))
                            .collect(Collectors.toUnmodifiableSet());
         }
 
         Set<String> amr = Collections.emptySet();
-        List<String> amrList = c.getStringListClaim("amr");
+        List<String> amrList = claims.getStringListClaim("amr");
         if (amrList != null) {
             amr = Set.copyOf(amrList);
         }
 
         String cnfJkt = null;
-        Map<String, Object> cnf = c.getJSONObjectClaim("cnf");     // RFC 9449 §6
+        Map<String, Object> cnf = claims.getJSONObjectClaim("cnf");     // RFC 9449 §6
         if (cnf != null && cnf.get("jkt") != null) {
             cnfJkt = cnf.get("jkt").toString();
         }
 
         return new Principal(
-            c.getSubject(),
-            c.getStringClaim("client_id"),
+            claims.getSubject(),
+            claims.getStringClaim("client_id"),
             scopes,
-            c.getStringClaim("acr"),
+            claims.getStringClaim("acr"),
             amr,
             cnfJkt,
-            c);
+            claims);
     }
 }

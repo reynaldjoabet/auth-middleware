@@ -122,7 +122,7 @@ public class HashicorpVaultConfigParams {
       JsonNode obj = mapper.valueToTree(toMap());
 
       return obj;
-    } catch (Exception e) {
+    } catch (Exception failure) {
       LOG.error("Error occured while preparing updated HashicorpVaultConfigParams");
     }
     return null;

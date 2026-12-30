@@ -92,8 +92,8 @@ public class DPoPNonceService {
             KeyGenerator kg = KeyGenerator.getInstance("AES");
             kg.init(256);
             return kg.generateKey();
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("AES unavailable", e);
+        } catch (GeneralSecurityException failure) {
+            throw new IllegalStateException("AES unavailable", failure);
         }
     }
 
@@ -120,8 +120,8 @@ public class DPoPNonceService {
             System.arraycopy(iv, 0, out, 0, iv.length);
             System.arraycopy(ciphertext, 0, out, iv.length, ciphertext.length);
             return Base64.getUrlEncoder().withoutPadding().encodeToString(out);
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("Failed to create DPoP nonce", e);
+        } catch (GeneralSecurityException failure) {
+            throw new IllegalStateException("Failed to create DPoP nonce", failure);
         }
     }
 
@@ -144,7 +144,7 @@ public class DPoPNonceService {
                 }
             }
             return false;
-        } catch (RuntimeException e) {
+        } catch (RuntimeException failure) {
             // forged or truncated nonce — invalid, client gets a fresh one
             return false;
         }
@@ -158,7 +158,7 @@ public class DPoPNonceService {
             cipher.updateAAD(PURPOSE);
             byte[] plaintext = cipher.doFinal(in, IV_BYTES, in.length - IV_BYTES);
             return Long.parseLong(new String(plaintext, StandardCharsets.US_ASCII));
-        } catch (RuntimeException | GeneralSecurityException e) {
+        } catch (RuntimeException | GeneralSecurityException failure) {
             return null;
         }
     }

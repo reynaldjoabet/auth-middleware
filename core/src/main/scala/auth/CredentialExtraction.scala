@@ -83,7 +83,7 @@ object CredentialExtraction {
   // of CPU at 30k requests/s) before the tables.
   private def table(chars: String): Array[Boolean] = {
     val table = new Array[Boolean](128)
-    chars.foreach(c => table(c.toInt) = true)
+    chars.foreach(character => table(character.toInt) = true)
     table
   }
 
@@ -95,25 +95,25 @@ object CredentialExtraction {
   // token68 characters, before the trailing "="s (RFC 9110 §11.2)
   private val Token68 = table(Alphanumeric + "-._~+/")
 
-  private def isTchar(c: Char): Boolean       = c < 128 && Tchar(c.toInt)
-  private def isToken68Char(c: Char): Boolean = c < 128 && Token68(c.toInt)
+  private def isTchar(character: Char): Boolean       = character < 128 && Tchar(character.toInt)
+  private def isToken68Char(character: Char): Boolean = character < 128 && Token68(character.toInt)
 
   // `raw[0, end)` is a non-empty token
   private def isToken(raw: String, end: Int): Boolean = {
-    var i = 0
-    while (i < end && isTchar(raw.charAt(i))) i += 1
-    i == end
+    var position = 0
+    while (position < end && isTchar(raw.charAt(position))) position += 1
+    position == end
   }
 
   // `raw[from, length)` is token68: 1*(…) *"="
   private def isToken68(raw: String, from: Int): Boolean = {
-    val length = raw.length
-    var i      = from
-    while (i < length && isToken68Char(raw.charAt(i))) i += 1
-    if (i == from) false
+    val length   = raw.length
+    var position = from
+    while (position < length && isToken68Char(raw.charAt(position))) position += 1
+    if (position == from) false
     else {
-      while (i < length && raw.charAt(i) == '=') i += 1
-      i == length
+      while (position < length && raw.charAt(position) == '=') position += 1
+      position == length
     }
   }
 
@@ -122,127 +122,145 @@ object CredentialExtraction {
     * [[Failed]] recording whether input was consumed first — which, as in cats-parse, decides
     * whether an alternative may still be tried.
     */
-  private final class CredentialsParser(s: String) {
+  private final class CredentialsParser(headerValue: String) {
 
     private final case class Failed(consumed: Boolean)
 
     private type Result = Either[Failed, Int]
 
-    private def charAt(i: Int): Int = if (i < s.length) s.charAt(i).toInt else -1
+    private def charAt(position: Int): Int =
+      if (position < headerValue.length) headerValue.charAt(position).toInt else -1
 
     // token = 1*tchar
-    private def token(i: Int): Result = {
-      var j = i
-      while (j < s.length && isTchar(s.charAt(j))) j += 1
-      if (j == i) Left(Failed(consumed = false)) else Right(j)
+    private def token(position: Int): Result = {
+      var cursor = position
+      while (cursor < headerValue.length && isTchar(headerValue.charAt(cursor))) cursor += 1
+      if (cursor == position) Left(Failed(consumed = false)) else Right(cursor)
     }
 
     // OWS / BWS = *( SP / HTAB ) — never fails
-    private def skipWhitespace(i: Int): Int = {
-      var j = i
-      while (j < s.length && (s.charAt(j) == ' ' || s.charAt(j) == '\t')) j += 1
-      j
+    private def skipWhitespace(position: Int): Int = {
+      var cursor = position
+      while (
+        cursor < headerValue.length && (headerValue
+          .charAt(cursor) == ' ' || headerValue.charAt(cursor) == '\t')
+      ) cursor += 1
+      cursor
     }
 
-    private def isObsText(c: Int): Boolean = c >= 0x80 && c <= 0xff
+    private def isObsText(character: Int): Boolean = character >= 0x80 && character <= 0xff
 
-    private def isQdText(c: Int): Boolean =
-      c == '\t' || c == ' ' || c == 0x21 || (c >= 0x23 && c <= 0x5b) || (c >= 0x5d && c <= 0x7e) ||
-        isObsText(c)
+    private def isQdText(character: Int): Boolean =
+      character == '\t' || character == ' ' || character == 0x21 || (character >= 0x23 && character <= 0x5b) || (character >= 0x5d && character <= 0x7e) ||
+        isObsText(character)
 
-    private def isQuotedPairChar(c: Int): Boolean =
-      c == '\t' || c == ' ' || (c >= 0x21 && c <= 0x7e) || isObsText(c)
+    private def isQuotedPairChar(character: Int): Boolean =
+      character == '\t' || character == ' ' || (character >= 0x21 && character <= 0x7e) || isObsText(
+        character
+      )
 
     // quoted-string = DQUOTE *( qdtext / quoted-pair ) DQUOTE
-    private def quotedString(i: Int): Result =
-      if (charAt(i) != '"') Left(Failed(consumed = false))
+    private def quotedString(position: Int): Result =
+      if (charAt(position) != '"') Left(Failed(consumed = false))
       else {
-        var j    = i + 1
-        var ok   = true
-        var done = false
+        var cursor       = position + 1
+        var validEscapes = true
+        var done         = false
         while (!done) {
-          val c = charAt(j)
-          if (isQdText(c)) j += 1
-          else if (c == '\\')
-            if (isQuotedPairChar(charAt(j + 1))) j += 2
-            else { ok = false; done = true }
+          val character = charAt(cursor)
+          if (isQdText(character)) cursor += 1
+          else if (character == '\\')
+            if (isQuotedPairChar(charAt(cursor + 1))) cursor += 2
+            else { validEscapes = false; done = true }
           else done = true
         }
-        if (ok && charAt(j) == '"') Right(j + 1) else Left(Failed(consumed = true))
+        if (validEscapes && charAt(cursor) == '"') Right(cursor + 1)
+        else Left(Failed(consumed = true))
       }
 
     // auth-param = token BWS "=" BWS ( token / quoted-string ), under `.backtrack`:
     // any failure is reported as not having consumed input.
-    private def authParam(i: Int): Result =
-      token(i) match {
+    private def authParam(position: Int): Result =
+      token(position) match {
         case Left(_)          => Left(Failed(consumed = false))
         case Right(afterName) =>
-          val eq = skipWhitespace(afterName)
-          if (charAt(eq) != '=') Left(Failed(consumed = false))
+          val equalsPosition = skipWhitespace(afterName)
+          if (charAt(equalsPosition) != '=') Left(Failed(consumed = false))
           else {
-            val value = skipWhitespace(eq + 1)
-            token(value).orElse(quotedString(value)).left.map(_ => Failed(consumed = false))
+            val valueStart = skipWhitespace(equalsPosition + 1)
+            token(valueStart)
+              .orElse(quotedString(valueStart))
+              .left
+              .map(_ => Failed(consumed = false))
           }
       }
 
     // #auth-param as headerRep1: *( "," OWS ) element *( OWS "," [ OWS element ] )
-    private def authParams(i: Int): Result = {
-      var j = i
-      while (charAt(j) == ',') j = skipWhitespace(j + 1)
-      val preludeConsumed = j > i
-      authParam(j) match {
+    private def authParams(position: Int): Result = {
+      var cursor = position
+      while (charAt(cursor) == ',') cursor = skipWhitespace(cursor + 1)
+      val preludeConsumed = cursor > position
+      authParam(cursor) match {
         case Left(_)    => Left(Failed(consumed = preludeConsumed))
         case Right(end) =>
-          var pos  = end
-          var tail = Option.empty[Failed]
-          var more = true
-          while (more) {
-            val comma = skipWhitespace(pos)
-            if (charAt(comma) != ',') {
+          var parsedEnd       = end
+          var parseFailure    = Option.empty[Failed]
+          var continueParsing = true
+          while (continueParsing) {
+            val commaPosition = skipWhitespace(parsedEnd)
+            if (charAt(commaPosition) != ',') {
               // item fails; it consumed input only if OWS matched something
-              if (comma > pos) tail = Some(Failed(consumed = true))
-              more = false
+              if (commaPosition > parsedEnd) parseFailure = Some(Failed(consumed = true))
+              continueParsing = false
             } else {
-              val next = skipWhitespace(comma + 1)
-              authParam(next) match {
-                case Right(after) => pos = after
-                case Left(_)      =>
+              val nextParamStart = skipWhitespace(commaPosition + 1)
+              authParam(nextParamStart) match {
+                case Right(afterParam) => parsedEnd = afterParam
+                case Left(_)           =>
                   // `( OWS element )?`: fine if OWS matched nothing, else a consumed failure
-                  if (next > comma + 1) { tail = Some(Failed(consumed = true)); more = false }
-                  else pos = comma + 1
+                  if (nextParamStart > commaPosition + 1) {
+                    parseFailure = Some(Failed(consumed = true)); continueParsing = false
+                  } else parsedEnd = commaPosition + 1
               }
             }
           }
-          tail.toLeft(pos)
+          parseFailure.toLeft(parsedEnd)
       }
     }
 
     // token68 = 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="
-    private def token68(i: Int): Result = {
-      var j = i
-      while (j < s.length && isToken68Char(s.charAt(j))) j += 1
-      if (j == i) Left(Failed(consumed = false))
+    private def token68(position: Int): Result = {
+      var cursor = position
+      while (cursor < headerValue.length && isToken68Char(headerValue.charAt(cursor))) cursor += 1
+      if (cursor == position) Left(Failed(consumed = false))
       else {
-        while (charAt(j) == '=') j += 1
-        Right(j)
+        while (charAt(cursor) == '=') cursor += 1
+        Right(cursor)
       }
     }
 
     // credentials = auth-scheme SP ( #auth-param / token68 ), matching the whole value
     def credentials(): Option[Option[(String, String)]] =
       token(0) match {
-        case Left(_)       => None
-        case Right(scheme) =>
-          if (charAt(scheme) != ' ') None
+        case Left(_)          => None
+        case Right(schemeEnd) =>
+          if (charAt(schemeEnd) != ' ') None
           else {
-            val start = scheme + 1
-            authParams(start) match {
-              case Right(end)                    => Option.when(end == s.length)(None)
+            val credentialsStart = schemeEnd + 1
+            authParams(credentialsStart) match {
+              case Right(end)                    => Option.when(end == headerValue.length)(None)
               case Left(Failed(consumed = true)) => None
               case Left(_)                       =>
-                token68(start) match {
-                  case Right(end) if end == s.length =>
-                    Some(Some((s.substring(0, scheme), s.substring(start, end))))
+                token68(credentialsStart) match {
+                  case Right(end) if end == headerValue.length =>
+                    Some(
+                      Some(
+                        (
+                          headerValue.substring(0, schemeEnd),
+                          headerValue.substring(credentialsStart, end)
+                        )
+                      )
+                    )
                   case _ => None
                 }
             }

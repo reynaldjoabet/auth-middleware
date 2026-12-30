@@ -100,7 +100,9 @@ object AccessTokenValidator {
             )
           else instrumented.pure[F]
         revocation
-          .map(d => build(accessTokenConfig, keySource, events, d, introspection, telemetry))
+          .map(revocationStore =>
+            build(accessTokenConfig, keySource, events, revocationStore, introspection, telemetry)
+          )
       }
 
   /**
@@ -222,10 +224,10 @@ object AccessTokenValidator {
                   Sync[F].delay(cache.put(key, context))
                 } *> checkDenylist(token, context)
             }
-          case Left(e) =>
-            TokenVerification.failureOf(e) match {
+          case Left(failure) =>
+            TokenVerification.failureOf(failure) match {
               case Some((err, detail)) => reject(err, detail)
-              case None                => Sync[F].raiseError(e)
+              case None                => Sync[F].raiseError(failure)
             }
         }
 
@@ -260,10 +262,10 @@ object AccessTokenValidator {
       (byTokenId, bySubject).mapN(_.orElse(_)).attempt.flatMap {
         case Right(Some(detail)) => reject(AuthError.InvalidToken.Revoked, detail)
         case Right(None)         => checkIntrospection(token, context)
-        case Left(e)             =>
+        case Left(failure)       =>
           reject(
             AuthError.ValidationUnavailable,
-            s"revocation store unavailable: ${e.getMessage}"
+            s"revocation store unavailable: ${failure.getMessage}"
           )
       }
     }
@@ -277,9 +279,9 @@ object AccessTokenValidator {
         context: AuthContext
     ): F[Either[AuthError, AuthContext]] =
       introspection match {
-        case None    => accept(context)
-        case Some(i) =>
-          i.check(token).flatMap {
+        case None                      => accept(context)
+        case Some(introspectionClient) =>
+          introspectionClient.check(token).flatMap {
             case TokenIntrospection.Result.Active   => accept(context)
             case TokenIntrospection.Result.Inactive =>
               reject(

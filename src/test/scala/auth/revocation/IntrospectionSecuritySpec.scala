@@ -50,10 +50,11 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
 
     val received = new AtomicReference[Option[(Request[IO], Map[String, String])]](None)
 
-    val client: Client[IO] = Client.fromHttpApp(HttpApp[IO] { req =>
-      req.as[UrlForm].flatMap { form =>
+    val client: Client[IO] = Client.fromHttpApp(HttpApp[IO] { httpRequest =>
+      httpRequest.as[UrlForm].flatMap { form =>
         IO(
-          received.set(Some((req, form.values.view.mapValues(_.headOption.getOrElse("")).toMap)))
+          received
+            .set(Some((httpRequest, form.values.view.mapValues(_.headOption.getOrElse("")).toMap)))
         ) *>
           IO.pure(
             Response[IO](Status.Ok)
@@ -123,7 +124,7 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
   private def payload(jwt: String): Json =
     io.circe.jawn
       .parse(String(Base64.getUrlDecoder.decode(jwt.split('.')(1)), "UTF-8"))
-      .fold(e => fail(e.getMessage), identity)
+      .fold(failure => fail(failure.getMessage), identity)
 
   private val plainActive = """{"active":true,"sub":"u-1"}"""
 
@@ -227,7 +228,9 @@ class IntrospectionSecuritySpec extends CatsEffectSuite {
       signed = true
     )
       .flatMap(_.check("tok"))
-      .map(r => assertEquals(r, TokenIntrospection.Result.Active))
+      .map(introspectionResult =>
+        assertEquals(introspectionResult, TokenIntrospection.Result.Active)
+      )
   }
 
   test("an answer that cannot be verified is no answer: Unavailable, so the request fails closed") {

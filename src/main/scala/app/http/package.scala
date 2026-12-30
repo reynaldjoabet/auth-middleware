@@ -16,11 +16,11 @@ given [A](using JsonValueCodec[A]): EntityDecoder[IO, A] =
   EntityDecoder.byteArrayDecoder[IO].flatMapR { bytes =>
     try DecodeResult.successT[IO, A](readFromArray[A](bytes))
     catch {
-      case NonFatal(e) =>
+      case NonFatal(parseFailure) =>
         DecodeResult.failureT[IO, A](
           MalformedMessageBodyFailure(
-            Option(e.getMessage).getOrElse("invalid JSON"),
-            Some(e)
+            Option(parseFailure.getMessage).getOrElse("invalid JSON"),
+            Some(parseFailure)
           )
         )
     }

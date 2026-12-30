@@ -66,8 +66,8 @@ public class OAuthTokenValidator {
                     Set.of("sub", "exp", "iat", "jti"));
             claimsVerifier.setMaxClockSkew((int) config.clockSkewSeconds());
             processor.setJWTClaimsSetVerifier(claimsVerifier);
-        } catch (MalformedURLException e) {
-            throw new IllegalArgumentException("Invalid JWKS URI: " + config.jwksUri(), e);
+        } catch (MalformedURLException failure) {
+            throw new IllegalArgumentException("Invalid JWKS URI: " + config.jwksUri(), failure);
         }
     }
 
@@ -89,16 +89,16 @@ public class OAuthTokenValidator {
     public ValidationResult validate(String rawToken) {
         try {
             return ValidationResult.ok(processor.process(rawToken, null));
-        } catch (BadJOSEException e) {
+        } catch (BadJOSEException failure) {
             // detailed cause stays in the logs; the client gets the generic message
             // (Nimbus messages can echo expected issuer/audience — internal detail)
-            log.debug("Access token rejected: {}", e.getMessage());
+            log.debug("Access token rejected: {}", failure.getMessage());
             return ValidationResult.fail("invalid_token", "Token validation failed");
-        } catch (ParseException e) {
-            log.debug("Malformed access token: {}", e.getMessage());
+        } catch (ParseException failure) {
+            log.debug("Malformed access token: {}", failure.getMessage());
             return ValidationResult.fail("invalid_token", "Malformed token");
-        } catch (JOSEException e) {
-            log.warn("Access token processing error: {}", e.getMessage());
+        } catch (JOSEException failure) {
+            log.warn("Access token processing error: {}", failure.getMessage());
             return ValidationResult.fail("invalid_token", "Token signature verification failed");
         }
     }

@@ -36,10 +36,10 @@ class IntrospectionCoalescingSpec extends CatsEffectSuite {
       calls                <- Ref.of[IO, Int](0)
       introspection        <- TokenIntrospection.http4s[IO](config, slowAs(calls, active))
       introspectionResults <- List.fill(50)("the-token").parTraverse(introspection.check)
-      n                    <- calls.get
+      callCount            <- calls.get
     } yield {
       assert(introspectionResults.forall(_ == Result.Active), introspectionResults)
-      assertEquals(n, 1)
+      assertEquals(callCount, 1)
     }
   }
 
@@ -48,8 +48,8 @@ class IntrospectionCoalescingSpec extends CatsEffectSuite {
       calls         <- Ref.of[IO, Int](0)
       introspection <- TokenIntrospection.http4s[IO](config, slowAs(calls, active))
       _             <- List("a", "b", "c").parTraverse(introspection.check)
-      n             <- calls.get
-    } yield assertEquals(n, 3)
+      callCount     <- calls.get
+    } yield assertEquals(callCount, 3)
   }
 
   test("an Unavailable answer is shared by the waiters but not remembered") {

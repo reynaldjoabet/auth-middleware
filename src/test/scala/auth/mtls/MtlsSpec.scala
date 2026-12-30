@@ -75,8 +75,9 @@ class MtlsSpec extends CatsEffectSuite {
       peer: Option[String] = Some("10.1.2.3")
   ): Request[IO] = {
     val base = peer
-      .fold(Request[IO](Method.GET, uri"/accounts"))(p =>
-        Request[IO](Method.GET, uri"/accounts").withAttribute(Request.Keys.ConnectionInfo, from(p))
+      .fold(Request[IO](Method.GET, uri"/accounts"))(peerAddress =>
+        Request[IO](Method.GET, uri"/accounts")
+          .withAttribute(Request.Keys.ConnectionInfo, from(peerAddress))
       )
       .putHeaders(Header.Raw(ci"Authorization", s"Bearer $token"))
     certPem.fold(base) { pem =>
@@ -150,14 +151,14 @@ class MtlsSpec extends CatsEffectSuite {
             Header.Raw(ci"X-Forwarded-Client-Cert", haproxyValue)
           )
       )
-      .map(r => assertEquals(r.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("an unparseable forwarded certificate fails closed") {
-    val token = sign(mtlsBoundClaims(x5tS256))
-    val req   = request(token, None)
+    val token       = sign(mtlsBoundClaims(x5tS256))
+    val httpRequest = request(token, None)
       .putHeaders(Header.Raw(ci"X-Forwarded-Client-Cert", "not-a-certificate"))
-    app().run(req).map(response => assertEquals(response.status, Status.Unauthorized))
+    app().run(httpRequest).map(response => assertEquals(response.status, Status.Unauthorized))
   }
 
   test("Required policy is satisfied by an mTLS-bound token") {
@@ -186,7 +187,7 @@ class MtlsSpec extends CatsEffectSuite {
       128,
       List(clientCert)
     )
-    val req = Request[IO](Method.GET, uri"/accounts")
+    val httpRequest = Request[IO](Method.GET, uri"/accounts")
       .putHeaders(
         Header
           .Raw(ci"Authorization", s"Bearer ${sign(mtlsBoundClaims(x5tS256))}")
@@ -195,7 +196,7 @@ class MtlsSpec extends CatsEffectSuite {
         org.http4s.server.ServerRequestKeys.SecureSession,
         Option(session)
       )
-    tlsApp.run(req).flatMap { response =>
+    tlsApp.run(httpRequest).flatMap { response =>
       assertEquals(response.status, Status.Ok)
       response.as[String].assertEquals("user-123")
     }
@@ -206,8 +207,8 @@ class MtlsSpec extends CatsEffectSuite {
   private def boundRequest(peer: Option[String]): Request[IO] =
     request(sign(mtlsBoundClaims(x5tS256)), Some(clientCertPem), peer)
 
-  private def status(req: Request[IO]): IO[Status] =
-    app().run(req).map((response: Response[IO]) => response.status)
+  private def status(httpRequest: Request[IO]): IO[Status] =
+    app().run(httpRequest).map((response: Response[IO]) => response.status)
 
   test("the forwarded certificate is honoured from a trusted proxy, IPv4 or IPv6") {
     List(Some("10.1.2.3"), Some("fd00::1"), Some("::ffff:10.1.2.3"))

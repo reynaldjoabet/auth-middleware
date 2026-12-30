@@ -55,17 +55,18 @@ final class IntrospectionExchange(
     */
   def form(token: String): List[(String, String)] = {
     // The hint (RFC 7662 §2.1) spares the server a search through its token types.
-    val question = List("token" -> token, "token_type_hint" -> "access_token")
+    val tokenFields = List("token" -> token, "token_type_hint" -> "access_token")
     introspectionClient match {
-      case IntrospectionClient.Secret(_, _)                => question
-      case IntrospectionClient.SignedAssertion(id, signer) => question ++ signer.formFields(id)
+      case IntrospectionClient.Secret(_, _)                      => tokenFields
+      case IntrospectionClient.SignedAssertion(clientId, signer) =>
+        tokenFields ++ signer.formFields(clientId)
     }
   }
 
   val headers: List[(String, String)] = {
     val authorization = introspectionClient match {
-      case IntrospectionClient.Secret(id, secret) =>
-        val credentials = s"$id:$secret".getBytes(StandardCharsets.UTF_8)
+      case IntrospectionClient.Secret(clientId, secret) =>
+        val credentials = s"$clientId:$secret".getBytes(StandardCharsets.UTF_8)
         List("Authorization" -> s"Basic ${Base64.getEncoder.encodeToString(credentials)}")
       case IntrospectionClient.SignedAssertion(_, _) => Nil
     }

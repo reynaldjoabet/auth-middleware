@@ -66,11 +66,11 @@ public class AccessTokenAuthFilter extends Filter {
     @Override
     public CompletionStage<Result> apply(
             Function<Http.RequestHeader, CompletionStage<Result>> next,
-            Http.RequestHeader req) {
-        if (!enabled || excluded(req.path())) {
-            return next.apply(req);
+            Http.RequestHeader request) {
+        if (!enabled || excluded(request.path())) {
+            return next.apply(request);
         }
-        return authenticator.authenticate(req, requireDPoP, introspect, next);
+        return authenticator.authenticate(request, requireDPoP, introspect, next);
     }
 
     private boolean excluded(String path) {

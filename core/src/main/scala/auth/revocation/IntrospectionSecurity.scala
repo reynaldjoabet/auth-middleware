@@ -54,17 +54,19 @@ final case class PrivateKeyJwt(
     * for its type (PS256 for RSA, as FAPI 2.0 requires instead of RS256).
     */
   val algorithm: JWSAlgorithm =
-    Option(signingKey.getAlgorithm).map(a => JWSAlgorithm.parse(a.getName)).getOrElse {
-      signingKey match {
-        case ec: ECKey if Curve.P_384.equals(ec.getCurve) => JWSAlgorithm.ES384
-        case ec: ECKey if Curve.P_521.equals(ec.getCurve) => JWSAlgorithm.ES512
-        case _: ECKey                                     => JWSAlgorithm.ES256
-        case _: RSAKey                                    => JWSAlgorithm.PS256
-        case _: OctetKeyPair                              => JWSAlgorithm.EdDSA
-        case other                                        =>
-          throw new IllegalArgumentException(s"no JWS algorithm for a ${other.getKeyType} key")
+    Option(signingKey.getAlgorithm)
+      .map(algorithm => JWSAlgorithm.parse(algorithm.getName))
+      .getOrElse {
+        signingKey match {
+          case ec: ECKey if Curve.P_384.equals(ec.getCurve) => JWSAlgorithm.ES384
+          case ec: ECKey if Curve.P_521.equals(ec.getCurve) => JWSAlgorithm.ES512
+          case _: ECKey                                     => JWSAlgorithm.ES256
+          case _: RSAKey                                    => JWSAlgorithm.PS256
+          case _: OctetKeyPair                              => JWSAlgorithm.EdDSA
+          case other                                        =>
+            throw new IllegalArgumentException(s"no JWS algorithm for a ${other.getKeyType} key")
+        }
       }
-    }
 
   require(
     !JWSAlgorithm.Family.HMAC_SHA.contains(algorithm) && !KeyType.OCT.equals(signingKey.getKeyType),
@@ -168,7 +170,7 @@ final class IntrospectionResponseVerifier(
       val active =
         Option(claims.getJSONObjectClaim("token_introspection"))
           .flatMap(member => Option(member.get("active")))
-          .collect { case b: java.lang.Boolean => b.booleanValue }
+          .collect { case activeFlag: java.lang.Boolean => activeFlag.booleanValue }
       if (fresh) active else None
     } catch {
       case _: java.text.ParseException                => None

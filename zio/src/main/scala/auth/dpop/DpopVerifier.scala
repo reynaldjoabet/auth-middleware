@@ -50,7 +50,7 @@ final class DpopVerifier(
              )
       first <- dpopJtiStore
                  .markUsed(key, proofs.retention)
-                 .catchAll(e => unavailable("DPoP jti store", e))
+                 .catchAll(failure => unavailable("DPoP jti store", failure))
       _ <- refuse(
              AuthError.InvalidDpopProof.Rejected,
              "DPoP proof jti already used: replay detected"
@@ -80,13 +80,13 @@ final class DpopVerifier(
   ): IO[AuthError, String] =
     dpopNonceValidator
       .validateNonce(proof.nonce)
-      .catchAll(e => unavailable("DPoP nonce store", e))
+      .catchAll(failure => unavailable("DPoP nonce store", failure))
       .flatMap(nonceValidationResult =>
         proofs.nonceOutcome(proof.nonce, nonceValidationResult) match {
           case Right(nonce) => ZIO.succeed(nonce)
           case Left(detail) =>
             dpopNonceValidator.createNonce
-              .catchAll(e => unavailable("DPoP nonce store", e))
+              .catchAll(failure => unavailable("DPoP nonce store", failure))
               .flatMap { fresh =>
                 // A challenge is a normal part of the protocol, not a failure.
                 val authError = AuthError.UseDpopNonce(fresh)

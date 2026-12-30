@@ -77,8 +77,8 @@ object Mtls {
         .generateCertificate(
           new ByteArrayInputStream(pem.getBytes(StandardCharsets.UTF_8))
         ) match {
-        case c: X509Certificate => Some(c)
-        case _                  => None
+        case certificate: X509Certificate => Some(certificate)
+        case _                            => None
       }
     catch { case _: CertificateException => None }
 

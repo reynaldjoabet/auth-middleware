@@ -57,7 +57,9 @@ object Actor {
       case _ if depth > MaxDepth        => Left(s"act nests more than $MaxDepth levels")
       case members: java.util.Map[?, ?] =>
         def string(name: String): Option[String] =
-          Option(members.get(name)).collect { case s: String if s.trim.nonEmpty => s }
+          Option(members.get(name)).collect {
+            case claimValue: String if claimValue.trim.nonEmpty => claimValue
+          }
         val subject  = string("sub")
         val clientId = string("client_id")
         if (subject.isEmpty && clientId.isEmpty)
@@ -66,7 +68,8 @@ object Actor {
           Option(members.get("act")) match {
             case None         => Right(Actor(subject, clientId, string("iss"), None))
             case Some(nested) =>
-              parse(nested, depth + 1).map(p => Actor(subject, clientId, string("iss"), Some(p)))
+              parse(nested, depth + 1)
+                .map(parentActor => Actor(subject, clientId, string("iss"), Some(parentActor)))
           }
       case _ => Left("act is not a JSON object")
     }
@@ -123,22 +126,22 @@ object AuthorizationDetail {
             case Some(list: java.util.List[?]) =>
               val values = list.asScala.toList
               if (values.forall(_.isInstanceOf[String]))
-                Right(values.collect { case s: String => s })
+                Right(values.collect { case claimValue: String => claimValue })
               else Left(s"has a non-string value in $name")
             case Some(_) => Left(s"$name is not an array")
           }
         for {
           kind <- Option(members.get("type"))
-                    .collect { case s: String if s.trim.nonEmpty => s }
+                    .collect { case claimValue: String if claimValue.trim.nonEmpty => claimValue }
                     .toRight("has no type")
           locations  <- strings("locations")
           actions    <- strings("actions")
           datatypes  <- strings("datatypes")
           privileges <- strings("privileges")
           identifier <- Option(members.get("identifier")) match {
-                          case None            => Right(None)
-                          case Some(s: String) => Right(Some(s))
-                          case Some(_)         => Left("identifier is not a string")
+                          case None                     => Right(None)
+                          case Some(claimValue: String) => Right(Some(claimValue))
+                          case Some(_)                  => Left("identifier is not a string")
                         }
         } yield AuthorizationDetail(
           kind,

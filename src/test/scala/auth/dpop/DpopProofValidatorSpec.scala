@@ -61,7 +61,10 @@ class DpopProofValidatorSpec extends CatsEffectSuite {
   test("accepts a fresh proof signed with its own header key") {
     validator.validate(dpopProof("GET", htu, accessToken)).map { result =>
       val claims =
-        result.fold(e => fail(s"expected valid proof, got $e"), identity)
+        result.fold(
+          validationError => fail(s"expected valid proof, got $validationError"),
+          identity
+        )
       assertEquals(claims.getStringClaim("htm"), "GET")
       assertEquals(claims.getStringClaim("htu"), htu)
       assertEquals(

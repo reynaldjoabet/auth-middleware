@@ -37,9 +37,9 @@ public class MtlsCertificateAction extends Action<RequireMtls> {
     private static final Logger log = LoggerFactory.getLogger(MtlsCertificateAction.class);
 
     @Override
-    public CompletionStage<Result> call(Http.Request req) {
+    public CompletionStage<Result> call(Http.Request request) {
 
-        Optional<Principal> principal = req.attrs().getOptional(SecurityAttrs.PRINCIPAL);
+        Optional<Principal> principal = request.attrs().getOptional(SecurityAttrs.PRINCIPAL);
         if (principal.isEmpty()) {
             return error("No token claims found — @RequireOAuth2 must precede @RequireMtls");
         }
@@ -50,7 +50,7 @@ public class MtlsCertificateAction extends Action<RequireMtls> {
             tokenThumbprint = cnf == null || cnf.get("x5t#S256") == null
                     ? null
                     : cnf.get("x5t#S256").toString();
-        } catch (ParseException e) {
+        } catch (ParseException failure) {
             return error("Invalid 'cnf' value");
         }
 
@@ -58,20 +58,20 @@ public class MtlsCertificateAction extends Action<RequireMtls> {
             if (configuration.strict()) {
                 return error("This endpoint requires a certificate-bound token (cnf.x5t#S256 missing)");
             }
-            return delegate.call(req); // not bound; pass through in non-strict mode
+            return delegate.call(request); // not bound; pass through in non-strict mode
         }
 
-        Optional<X509Certificate> clientCert = MtlsCertificates.extract(req);
+        Optional<X509Certificate> clientCert = MtlsCertificates.extract(request);
         if (clientCert.isEmpty()) {
             return error("Certificate-bound token presented but no client certificate was provided");
         }
 
         if (!MtlsCertificates.matches(clientCert.get(), tokenThumbprint)) {
-            log.warn("mTLS binding mismatch [{}]: presented certificate does not match cnf.x5t#S256", req.path());
+            log.warn("mTLS binding mismatch [{}]: presented certificate does not match cnf.x5t#S256", request.path());
             return error("Client certificate does not match the certificate bound to this token");
         }
 
-        Http.Request enriched = req.addAttr(
+        Http.Request enriched = request.addAttr(
                 OAuthAttrs.MTLS_CERT_SUBJECT,
                 clientCert.get().getSubjectX500Principal().getName());
         return delegate.call(enriched);

@@ -84,8 +84,11 @@ final class AccessTokenValidator(
       context: AuthContext
   ): UIO[Either[AuthError, AuthContext]] =
     revocationOf(context).foldZIO(
-      e =>
-        reject(AuthError.ValidationUnavailable, s"revocation store unavailable: ${e.getMessage}"),
+      failure =>
+        reject(
+          AuthError.ValidationUnavailable,
+          s"revocation store unavailable: ${failure.getMessage}"
+        ),
       {
         case Some(detail) => reject(AuthError.InvalidToken.Revoked, detail)
         case None         => checkIntrospection(token, context)

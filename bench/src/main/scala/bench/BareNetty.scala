@@ -27,7 +27,7 @@ object BareNetty extends IOApp {
       if (prop("transport").contains("nio")) base.withTransport(NettyTransport.Nio)
       else base.withNativeTransport
     prop("threads")
-      .fold(transported)(n => transported.withEventLoopThreads(n.toInt))
+      .fold(transported)(threadCount => transported.withEventLoopThreads(threadCount.toInt))
       .resource
       .useForever
   }

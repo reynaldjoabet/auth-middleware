@@ -38,12 +38,14 @@ object PostgresStoresSpec extends ZIOSpecDefault {
     test("the sweeper deletes every expired row, in batches, and no other") {
       for {
         fixture <- PostgresFixture.make
-        _       <- ZIO.foreachDiscard(1 to 5)(i => fixture.unpadded.jtis.markUsed(s"old-$i", 1.milli))
-        _       <- fixture.unpadded.jtis.markUsed("live", 1.minute)
-        _       <- soon
-        before  <- fixture.usedJtiCount
-        _       <- PostgresStores.sweep(fixture.pool, batch = 2)
-        after   <- fixture.usedJtiCount
+        _       <- ZIO.foreachDiscard(1 to 5)(tokenIndex =>
+               fixture.unpadded.jtis.markUsed(s"old-$tokenIndex", 1.milli)
+             )
+        _      <- fixture.unpadded.jtis.markUsed("live", 1.minute)
+        _      <- soon
+        before <- fixture.usedJtiCount
+        _      <- PostgresStores.sweep(fixture.pool, batch = 2)
+        after  <- fixture.usedJtiCount
       } yield assertTrue(before == 6, after == 1)
     },
     test("the stores sweep by themselves while they are open") {

@@ -36,7 +36,9 @@ object BareEmber extends IOApp {
   private def prop(name: String): Option[String] = sys.props.get(s"bare.$name")
 
   private def duration(name: String): Option[Duration] =
-    prop(name).map(v => if (v == "inf") Duration.Inf else v.toInt.seconds)
+    prop(name).map(propertyValue =>
+      if (propertyValue == "inf") Duration.Inf else propertyValue.toInt.seconds
+    )
 
   protected override def pollingSystem: PollingSystem =
     if (prop("polling").contains("sleep")) SleepSystem else super.pollingSystem
@@ -46,7 +48,10 @@ object BareEmber extends IOApp {
     val requests    = new LongAdder()
     val connections = ConcurrentHashMap.newKeySet[Int]()
     val report      = IO {
-      val snapshot = errors.asScala.map { case (k, v) => s"$k=${v.sum}" }.toList.sorted
+      val snapshot = errors.asScala
+        .map { case (errorKey, errorCount) => s"$errorKey=${errorCount.sum}" }
+        .toList
+        .sorted
       System.err.println(
         s"requests=${requests.sum} distinct-client-ports=${connections.size} " +
           s"connection errors: ${snapshot.mkString(", ")}"
@@ -54,12 +59,20 @@ object BareEmber extends IOApp {
     }
 
     val configured = List[EmberServerBuilder[IO] => EmberServerBuilder[IO]](
-      b => duration("idleTimeout").fold(b)(b.withIdleTimeout),
-      b => duration("headerTimeout").fold(b)(b.withRequestHeaderReceiveTimeout),
-      b => prop("receiveBuffer").fold(b)(v => b.withReceiveBufferSize(v.toInt)),
-      b =>
-        prop("noDelay").fold(b)(v =>
-          b.withAdditionalSocketOptions(List(SocketOption.noDelay(v.toBoolean)))
+      serverBuilder => duration("idleTimeout").fold(serverBuilder)(serverBuilder.withIdleTimeout),
+      serverBuilder =>
+        duration("headerTimeout").fold(serverBuilder)(
+          serverBuilder.withRequestHeaderReceiveTimeout
+        ),
+      serverBuilder =>
+        prop("receiveBuffer").fold(serverBuilder)(propertyValue =>
+          serverBuilder.withReceiveBufferSize(propertyValue.toInt)
+        ),
+      serverBuilder =>
+        prop("noDelay").fold(serverBuilder)(propertyValue =>
+          serverBuilder.withAdditionalSocketOptions(
+            List(SocketOption.noDelay(propertyValue.toBoolean))
+          )
         )
     ).foldLeft(
       EmberServerBuilder
@@ -70,13 +83,14 @@ object BareEmber extends IOApp {
         .withHttpApp(HttpApp[IO] { request =>
           IO {
             requests.increment()
-            request.remotePort.foreach(p => connections.add(p.value))
+            request.remotePort.foreach(remotePort => connections.add(remotePort.value))
             Response[IO](Status.Ok).withEntity("ok")
           }
         })
-        .withConnectionErrorHandler { case t =>
+        .withConnectionErrorHandler { case failure =>
           IO {
-            val key = t.getClass.getName + Option(t.getMessage).fold("")(m => ": " + m.take(60))
+            val key = failure.getClass.getName + Option(failure.getMessage)
+              .fold("")(message => ": " + message.take(60))
             errors.computeIfAbsent(key, _ => new LongAdder()).increment()
           }
         }

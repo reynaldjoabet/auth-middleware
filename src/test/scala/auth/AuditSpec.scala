@@ -25,7 +25,7 @@ class AuditSpec extends CatsEffectSuite {
       events       = AuditAuthEvents[IO](sink, AuthEvents.noop[IO])
       context     <- validator
                    .validate(sign(claims()))
-                   .map(_.fold(e => fail(s"setup: $e"), identity))
+                   .map(_.fold(setupError => fail(s"setup: $setupError"), identity))
       _       <- events.authSucceeded(context)
       _       <- events.authFailed(AuthError.InvalidToken.Rejected, "detail")
       records <- read

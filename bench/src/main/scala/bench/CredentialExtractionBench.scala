@@ -60,24 +60,28 @@ object CredentialExtractionBench {
 
   // The fast path as it was before the lookup tables: a chain of range comparisons per character,
   // and both parts copied out before either is checked.
-  private def isAlpha(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-  private def isDigit(c: Char): Boolean = c >= '0' && c <= '9'
+  private def isAlpha(character: Char): Boolean =
+    (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
 
-  private def isTchar(c: Char): Boolean =
-    isAlpha(c) || isDigit(c) || "!#$%&'*+-.^_`|~".indexOf(c.toInt) >= 0
+  private def isDigit(character: Char): Boolean = character >= '0' && character <= '9'
 
-  private def isToken68Char(c: Char): Boolean =
-    isAlpha(c) || isDigit(c) || c == '-' || c == '.' || c == '_' || c == '~' || c == '+' || c == '/'
+  private def isTchar(character: Char): Boolean =
+    isAlpha(character) || isDigit(character) || "!#$%&'*+-.^_`|~".indexOf(character.toInt) >= 0
 
-  private def isToken(s: String): Boolean = s.nonEmpty && s.forall(isTchar)
+  private def isToken68Char(character: Char): Boolean =
+    isAlpha(character) || isDigit(
+      character
+    ) || character == '-' || character == '.' || character == '_' || character == '~' || character == '+' || character == '/'
 
-  private def isToken68(s: String): Boolean = {
-    var i = 0
-    while (i < s.length && isToken68Char(s.charAt(i))) i += 1
-    if (i == 0) false
+  private def isToken(input: String): Boolean = input.nonEmpty && input.forall(isTchar)
+
+  private def isToken68(input: String): Boolean = {
+    var position = 0
+    while (position < input.length && isToken68Char(input.charAt(position))) position += 1
+    if (position == 0) false
     else {
-      while (i < s.length && s.charAt(i) == '=') i += 1
-      i == s.length
+      while (position < input.length && input.charAt(position) == '=') position += 1
+      position == input.length
     }
   }
 

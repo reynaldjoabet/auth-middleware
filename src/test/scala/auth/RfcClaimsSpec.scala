@@ -33,7 +33,7 @@ class RfcClaimsSpec extends CatsEffectSuite {
   private def token(extra: (String, AnyRef)*): JWTClaimsSet = {
     val builder = new JWTClaimsSet.Builder(claims(jti = Some(UUID.randomUUID().toString)))
       .issueTime(new Date())
-    extra.foreach((k, v) => builder.claim(k, v))
+    extra.foreach((claimName, claimValue) => builder.claim(claimName, claimValue))
     builder.build()
   }
 
@@ -61,13 +61,15 @@ class RfcClaimsSpec extends CatsEffectSuite {
         assert(
           context.toString.contains("actor=https://service16.example <- https://service77.example")
         )
-      case Left(e) => fail(s"rejected: $e")
+      case Left(validationError) => fail(s"rejected: $validationError")
     }
   }
 
   test("act: an actor identified by client_id alone is accepted (RFC 8693 §4.3)") {
     validate(token("act" -> json("""{"client_id":"batch-service"}""")))
-      .map(r => assertEquals(r.map(_.actor.map(_.id)), Right(Some("batch-service"))))
+      .map(validationResult =>
+        assertEquals(validationResult.map(_.actor.map(_.id)), Right(Some("batch-service")))
+      )
   }
 
   test("act: malformed values fail the token rather than hide who is acting") {
@@ -80,11 +82,17 @@ class RfcClaimsSpec extends CatsEffectSuite {
       json("""{"sub":"  "}"""),
       json(deep)
     ).traverse(act => validate(token("act" -> act)))
-      .map(_.foreach(r => assert(r.isLeft, s"accepted: $r")))
+      .map(
+        _.foreach(validationResult =>
+          assert(validationResult.isLeft, s"accepted: $validationResult")
+        )
+      )
   }
 
   test("no act: not delegated") {
-    validate(token()).map(r => assertEquals(r.map(_.isDelegated), Right(false)))
+    validate(token()).map(validationResult =>
+      assertEquals(validationResult.map(_.isDelegated), Right(false))
+    )
   }
 
   // --- RFC 9396 authorization_details ----------------------------------------
@@ -142,7 +150,7 @@ class RfcClaimsSpec extends CatsEffectSuite {
       initiate.copy(locations = Set("https://other-rs.example")),
       initiate.copy(actions = Set("cancel")),
       initiate.copy(`type` = "account_information")
-    ).traverse(req => call(req, s"[$payment]"))
+    ).traverse(requirement => call(requirement, s"[$payment]"))
       .map(_.foreach { response =>
         assertEquals(response.status, Status.Forbidden)
         val challenge = response.headers.get(CIString("WWW-Authenticate")).fold("")(_.head.value)
@@ -174,28 +182,41 @@ class RfcClaimsSpec extends CatsEffectSuite {
       """[{"type":"payment_initiation","actions":"initiate"}]""",
       """[{"type":"payment_initiation","actions":[1]}]""",
       """["payment_initiation"]"""
-    ).traverse(d => validate(token("authorization_details" -> json(d))))
-      .map(_.foreach(r => assert(r.isLeft, s"accepted: $r")))
+    ).traverse(authorizationDetails =>
+      validate(token("authorization_details" -> json(authorizationDetails)))
+    ).map(
+      _.foreach(validationResult => assert(validationResult.isLeft, s"accepted: $validationResult"))
+    )
   }
 
   // --- typ (RFC 9068 §4, RFC 8725 §3.11, RFC 9701 §8.1) ------------------------
 
   test("typ: a token without typ is rejected (RFC 8725 §3.11)") {
-    validate(token(), typ = null).map(r => assert(r.isLeft, s"accepted: $r"))
+    validate(token(), typ = null).map(validationResult =>
+      assert(validationResult.isLeft, s"accepted: $validationResult")
+    )
   }
 
   test("typ: at+jwt and its full media-type form application/at+jwt are both accepted") {
     List("at+jwt", "application/at+jwt", "AT+JWT")
-      .traverse(t => validate(token(), new JOSEObjectType(t)).map(t -> _))
-      .map(_.foreach((t, r) => assert(r.isRight, s"typ $t rejected: $r")))
+      .traverse(tokenType => validate(token(), new JOSEObjectType(tokenType)).map(tokenType -> _))
+      .map(
+        _.foreach((tokenType, validationResult) =>
+          assert(validationResult.isRight, s"typ $tokenType rejected: $validationResult")
+        )
+      )
   }
 
   test(
     "typ: other JWT types are rejected, a signed introspection response included (RFC 9701 §8.1)"
   ) {
     List("token-introspection+jwt", "application/token-introspection+jwt", "dpop+jwt", "logout+jwt")
-      .traverse(t => validate(token(), new JOSEObjectType(t)).map(t -> _))
-      .map(_.foreach((t, r) => assert(r.isLeft, s"typ $t accepted")))
+      .traverse(tokenType => validate(token(), new JOSEObjectType(tokenType)).map(tokenType -> _))
+      .map(
+        _.foreach((tokenType, validationResult) =>
+          assert(validationResult.isLeft, s"typ $tokenType accepted")
+        )
+      )
   }
 
 }

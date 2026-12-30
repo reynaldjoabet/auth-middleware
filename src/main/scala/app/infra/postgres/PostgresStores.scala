@@ -305,18 +305,20 @@ object PostgresStores {
 
       def drain(statement: Command[Int]): F[Long] =
         sessionPool.use(_.execute(statement)(batch)).flatMap {
-          case Completion.Delete(n) if n >= batch => drain(statement).map(_ + n)
-          case Completion.Delete(n)               => Async[F].pure(n.toLong)
-          case _                                  => Async[F].pure(0L)
+          case Completion.Delete(deletedRows) if deletedRows >= batch =>
+            drain(statement).map(_ + deletedRows)
+          case Completion.Delete(deletedRows) => Async[F].pure(deletedRows.toLong)
+          case _                              => Async[F].pure(0L)
         }
 
       val round =
         tables.traverse_ { table =>
           drain(deleteExpired(table)).attempt.flatMap {
-            case Right(0L) => Async[F].unit
-            case Right(n)  => Async[F].delay(log.debug("Swept {} expired rows from {}", n, table))
-            case Left(e)   =>
-              Async[F].delay(log.warn(s"Sweeping $table failed; retrying next round", e))
+            case Right(0L)          => Async[F].unit
+            case Right(deletedRows) =>
+              Async[F].delay(log.debug("Swept {} expired rows from {}", deletedRows, table))
+            case Left(failure) =>
+              Async[F].delay(log.warn(s"Sweeping $table failed; retrying next round", failure))
           }
         }
 

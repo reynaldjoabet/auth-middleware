@@ -83,13 +83,13 @@ class TokenInvalidationSpec extends CatsEffectSuite {
   test("the role alone is enough") {
     current
       .flatMap(get(_, token(roles = List("PayrollAdmin"))))
-      .map(r => assertEquals(r.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("the scope alone is enough") {
     current
       .flatMap(get(_, token(scope = Some("payroll.read"))))
-      .map(r => assertEquals(r.status, Status.Ok))
+      .map(response => assertEquals(response.status, Status.Ok))
   }
 
   test("a valid token with neither is 403 insufficient_scope, naming the scope but not the role") {
@@ -161,8 +161,8 @@ class TokenInvalidationSpec extends CatsEffectSuite {
 
   test("a store that has not caught up answers 503, not a guess") {
     InvalidationStore[IO](1.hour, 1.minute).flatMap { invalidationStore =>
-      get(invalidationStore, token(roles = List("PayrollAdmin"))).map(r =>
-        assertEquals(r.status, Status.ServiceUnavailable)
+      get(invalidationStore, token(roles = List("PayrollAdmin"))).map(response =>
+        assertEquals(response.status, Status.ServiceUnavailable)
       )
     }
   }

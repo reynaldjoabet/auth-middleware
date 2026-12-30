@@ -49,11 +49,11 @@ class TokenAuthenticatorSpec extends FunSuite {
     _ => CompletableFuture.completedFuture(Results.ok("through"))
 
   private def run(
-      req: Http.RequestHeader,
+      httpRequest: Http.RequestHeader,
       requireDPoP: Boolean = false
   ): Result =
     authenticator
-      .authenticate(req, requireDPoP, false, next)
+      .authenticate(httpRequest, requireDPoP, false, next)
       .toCompletableFuture
       .join()
 
@@ -208,8 +208,8 @@ class TokenAuthenticatorSpec extends FunSuite {
     assertEquals(result.status(), 401)
     assert(challenge(result).contains("requires DPoP-bound access tokens"))
 
-    val ok = run(preAuthenticated(dpopBound = true), requireDPoP = true)
-    assertEquals(ok.status(), 200)
+    val successResponse = run(preAuthenticated(dpopBound = true), requireDPoP = true)
+    assertEquals(successResponse.status(), 200)
   }
 
 }

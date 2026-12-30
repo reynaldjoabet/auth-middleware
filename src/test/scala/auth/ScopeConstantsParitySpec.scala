@@ -12,11 +12,11 @@ import munit.FunSuite
 class ScopeConstantsParitySpec extends FunSuite {
 
   private val scalaScopes: Set[String] =
-    Scopes.all.map(s => s.value: String).toSet
+    Scopes.all.map(scope => scope.value: String).toSet
 
   private val javaConstants: Set[String] =
     classOf[ScopeConstants].getFields.toList
-      .filter(f => Modifier.isStatic(f.getModifiers))
+      .filter(field => Modifier.isStatic(field.getModifiers))
       .map(_.get(null).asInstanceOf[String])
       .toSet
 

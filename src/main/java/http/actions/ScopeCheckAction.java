@@ -30,17 +30,17 @@ public class ScopeCheckAction extends Action<RequireScope> {
     }
 
     @Override
-    public CompletionStage<Result> call(Http.Request req) {
+    public CompletionStage<Result> call(Http.Request request) {
 
-        Optional<Principal> principal = ScopePolicy.principal(req);
+        Optional<Principal> principal = ScopePolicy.principal(request);
         if (principal.isEmpty()) {
             return CompletableFuture.completedFuture(
                     ScopePolicy.noPrincipal("@RequireScope"));
         }
-        Principal p = principal.get();
+        Principal authenticatedPrincipal = principal.get();
 
         List<String> required = Arrays.asList(configuration.value());
-        if (!p.scopes.containsAll(required)) {
+        if (!authenticatedPrincipal.scopes.containsAll(required)) {
             // RFC 6750 §3.1: advertise the full required set; don't enumerate
             // what's missing.
             return CompletableFuture.completedFuture(
@@ -48,10 +48,10 @@ public class ScopeCheckAction extends Action<RequireScope> {
         }
 
         Optional<Result> rejection = ScopePolicy.checkIdentityAndFeature(
-                p, configuration.requireUserIdentity(), configuration.requiredFeature(),
+                authenticatedPrincipal, configuration.requireUserIdentity(), configuration.requiredFeature(),
                 features);
         return rejection
                 .<CompletionStage<Result>>map(CompletableFuture::completedFuture)
-                .orElseGet(() -> delegate.call(req));
+                .orElseGet(() -> delegate.call(request));
     }
 }

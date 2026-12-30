@@ -62,8 +62,8 @@ object AuditAuthEvents {
               at = now,
               decision = "granted",
               subject = Some(context.subject.value: String),
-              clientId = context.clientId.map(c => c.value: String),
-              tokenId = context.tokenId.map(t => t.value: String)
+              clientId = context.clientId.map(clientId => clientId.value: String),
+              tokenId = context.tokenId.map(tokenId => tokenId.value: String)
             )
           )
         } *> underlyingAuthEvents.authSucceeded(context)

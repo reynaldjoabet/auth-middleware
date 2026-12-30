@@ -165,25 +165,25 @@ object DpopProofValidator {
                 case Right(_)       => checkProofClaimFormats(claims)
                 case left @ Left(_) => left.pure[F]
               }
-            case Left(e: ParseException) =>
+            case Left(failure: ParseException) =>
               reject(
                 AuthError.InvalidDpopProof.Malformed,
-                Option(e.getMessage).getOrElse("parse error")
+                Option(failure.getMessage).getOrElse("parse error")
               )
-            case Left(e: BadJOSEException) =>
+            case Left(failure: BadJOSEException) =>
               reject(
                 AuthError.InvalidDpopProof.Rejected,
-                Option(e.getMessage).getOrElse("JOSE error")
+                Option(failure.getMessage).getOrElse("JOSE error")
               )
-            case Left(e: KeySourceException) =>
+            case Left(failure: KeySourceException) =>
               reject(
                 AuthError.InvalidDpopProof.Rejected,
-                Option(e.getMessage).getOrElse("key source error")
+                Option(failure.getMessage).getOrElse("key source error")
               )
-            case Left(e: JOSEException) =>
+            case Left(failure: JOSEException) =>
               reject(
                 AuthError.InvalidDpopProof.Rejected,
-                Option(e.getMessage).getOrElse("JOSE error")
+                Option(failure.getMessage).getOrElse("JOSE error")
               )
             case Left(other) => Sync[F].raiseError(other)
           }

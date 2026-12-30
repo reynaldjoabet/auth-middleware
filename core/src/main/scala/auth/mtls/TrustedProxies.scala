@@ -31,9 +31,9 @@ object TrustedProxies {
     private val bytes = network.getAddress
 
     def contains(address: Array[Byte]): Boolean =
-      address.length == bytes.length && (0 until prefix).forall { i =>
-        val mask = 0x80 >> (i % 8)
-        (address(i / 8) & mask) == (bytes(i / 8) & mask)
+      address.length == bytes.length && (0 until prefix).forall { bitIndex =>
+        val mask = 0x80 >> (bitIndex % 8)
+        (address(bitIndex / 8) & mask) == (bytes(bitIndex / 8) & mask)
       }
 
     override def toString: String = s"${network.getHostAddress}/$prefix"

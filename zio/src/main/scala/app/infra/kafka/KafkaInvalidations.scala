@@ -89,9 +89,10 @@ object KafkaInvalidations {
       started    <- Promise.make[Nothing, Map[TopicPartition, Long]]
       consumer   <- Consumer.make(consumerSettings(kafkaInvalidationSettings, started.await))
       limit       = ZDuration.fromScala(kafkaInvalidationSettings.maxStaleness)
-      partitions <- consumer
-                      .partitionsFor(kafkaInvalidationSettings.topic, limit)
-                      .map(_.map(p => new TopicPartition(p.topic, p.partition)).toSet)
+      partitions <-
+        consumer
+          .partitionsFor(kafkaInvalidationSettings.topic, limit)
+          .map(_.map(partition => new TopicPartition(partition.topic, partition.partition)).toSet)
       _ <-
         ZIO
           .fail(
@@ -116,7 +117,9 @@ object KafkaInvalidations {
              )
       reading = consumer
                   .plainStream(
-                    Subscription.manual(partitions.toSeq.map(p => (p.topic, p.partition))*),
+                    Subscription.manual(
+                      partitions.toSeq.map(partition => (partition.topic, partition.partition))*
+                    ),
                     Serde.byteArray.asOption,
                     Serde.string.asOption
                   )

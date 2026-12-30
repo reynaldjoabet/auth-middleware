@@ -35,9 +35,9 @@ public class ApiKeyAction extends Action<RequireApiKey> {
     }
 
     @Override
-    public CompletionStage<Result> call(Http.Request req) {
+    public CompletionStage<Result> call(Http.Request request) {
 
-        Optional<String> rawKey = req.header(API_KEY_HEADER);
+        Optional<String> rawKey = request.header(API_KEY_HEADER);
         if (rawKey.isEmpty()) {
             return unauthorizedResult("Missing API key");
         }
@@ -59,7 +59,7 @@ public class ApiKeyAction extends Action<RequireApiKey> {
                                 .as("application/json"));
             }
 
-            return delegate.call(req.addAttr(PRINCIPAL, principal));
+            return delegate.call(request.addAttr(PRINCIPAL, principal));
         });
     }
 

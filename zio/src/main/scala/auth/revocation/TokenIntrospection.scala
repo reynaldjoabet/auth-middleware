@@ -35,61 +35,61 @@ object TokenIntrospection {
       cacheTtl: FiniteDuration,
       cacheMaxEntries: Long = 100_000L
   ): UIO[TokenIntrospection] =
-    Ref.make(Map.empty[String, Promise[Nothing, IntrospectionResult]]).map { waiting =>
-      val answers = Option.when(cacheTtl.length > 0)(
+    Ref.make(Map.empty[String, Promise[Nothing, IntrospectionResult]]).map { inFlightChecks =>
+      val resultCache = Option.when(cacheTtl.length > 0)(
         Caffeine
           .newBuilder()
           .expireAfterWrite(java.time.Duration.ofNanos(cacheTtl.toNanos))
           .maximumSize(cacheMaxEntries)
           .build[String, IntrospectionResult]()
       )
-      new HttpTokenIntrospection(httpClient, endpoint, exchange, answers, waiting)
+      new HttpTokenIntrospection(httpClient, endpoint, exchange, resultCache, inFlightChecks)
     }
 
   private final class HttpTokenIntrospection(
       client: CommonHttpClient,
       endpoint: URL,
       exchange: IntrospectionExchange,
-      answers: Option[Cache[String, IntrospectionResult]],
-      waiting: Ref[Map[String, Promise[Nothing, IntrospectionResult]]]
+      resultCache: Option[Cache[String, IntrospectionResult]],
+      inFlightChecks: Ref[Map[String, Promise[Nothing, IntrospectionResult]]]
   ) extends TokenIntrospection {
 
     def check(token: String): UIO[IntrospectionResult] =
       ZIO.suspendSucceed {
-        val key = TokenVerification.tokenKey(token)
-        answers.flatMap(cache => Option(cache.getIfPresent(key))) match {
-          case Some(answer) => ZIO.succeed(answer)
-          case None         => coalesced(key, token)
+        val tokenKey = TokenVerification.tokenKey(token)
+        resultCache.flatMap(cache => Option(cache.getIfPresent(tokenKey))) match {
+          case Some(cachedResult) => ZIO.succeed(cachedResult)
+          case None               => coalesced(tokenKey, token)
         }
       }
 
     // The first request for a token makes the call; the others wait for its
     // answer. It always gives one, "unavailable" if it was interrupted, so
     // that nobody waits forever.
-    private def coalesced(key: String, token: String): UIO[IntrospectionResult] =
+    private def coalesced(tokenKey: String, token: String): UIO[IntrospectionResult] =
       ZIO.uninterruptibleMask { restore =>
-        Promise.make[Nothing, IntrospectionResult].flatMap { mine =>
-          waiting
-            .modify(calls =>
-              calls.get(key) match {
-                case Some(theirs) => (Some(theirs), calls)
-                case None         => (None, calls.updated(key, mine))
+        Promise.make[Nothing, IntrospectionResult].flatMap { newPromise =>
+          inFlightChecks
+            .modify(pendingChecks =>
+              pendingChecks.get(tokenKey) match {
+                case Some(existingPromise) => (Some(existingPromise), pendingChecks)
+                case None                  => (None, pendingChecks.updated(tokenKey, newPromise))
               }
             )
             .flatMap {
-              case Some(theirs) => restore(theirs.await)
-              case None         =>
-                restore(introspect(token).tap(remember(key, _))).onExit(exit =>
-                  waiting.update(_ - key) *>
-                    mine.succeed(exit.getOrElse(_ => IntrospectionResult.Unavailable))
+              case Some(existingPromise) => restore(existingPromise.await)
+              case None                  =>
+                restore(introspect(token).tap(remember(tokenKey, _))).onExit(exit =>
+                  inFlightChecks.update(_ - tokenKey) *>
+                    newPromise.succeed(exit.getOrElse(_ => IntrospectionResult.Unavailable))
                 )
             }
         }
       }
 
-    private def remember(key: String, introspectionResult: IntrospectionResult): UIO[Unit] =
+    private def remember(tokenKey: String, introspectionResult: IntrospectionResult): UIO[Unit] =
       ZIO
-        .succeed(answers.foreach(_.put(key, introspectionResult)))
+        .succeed(resultCache.foreach(_.put(tokenKey, introspectionResult)))
         .unless(
           introspectionResult == IntrospectionResult.Unavailable
         )
@@ -98,13 +98,13 @@ object TokenIntrospection {
     // Never sent twice: a POST may already have been handled.
     private def introspect(token: String): UIO[IntrospectionResult] =
       (for {
-        form  <- ZIO.attempt(exchange.form(token))
-        reply <- client.send(request(form)).mapError(unanswered)
+        form     <- ZIO.attempt(exchange.form(token))
+        response <- client.send(request(form)).mapError(unanswered)
         // Blocking: checking a signed answer may fetch the server's keys.
         introspectionResult <-
-          ZIO.attemptBlocking(exchange.readResponse(reply.status.code, reply.body))
+          ZIO.attemptBlocking(exchange.readResponse(response.status.code, response.body))
         _ <- (ZIO.logWarning("Introspection gave no usable answer") @@
-               ZIOAspect.annotated("status", reply.status.code.toString))
+               ZIOAspect.annotated("status", response.status.code.toString))
                .when(introspectionResult == IntrospectionResult.Unavailable)
       } yield introspectionResult).catchAllCause(cause =>
         ZIO.logWarningCause("Introspection failed", cause).as(IntrospectionResult.Unavailable)

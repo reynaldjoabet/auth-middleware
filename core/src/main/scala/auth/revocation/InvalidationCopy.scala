@@ -104,7 +104,8 @@ object InvalidationCopy {
     */
   final case class NotCurrent(reason: String) extends RuntimeException(reason)
 
-  private def latest(a: Instant, b: Instant): Instant = if (a.isAfter(b)) a else b
+  private def latest(firstTimestamp: Instant, secondTimestamp: Instant): Instant =
+    if (firstTimestamp.isAfter(secondTimestamp)) firstTimestamp else secondTimestamp
 
   // Each entry expires at its own instant (+ margin), measured from now.
   private def expiringAt(margin: FiniteDuration)(

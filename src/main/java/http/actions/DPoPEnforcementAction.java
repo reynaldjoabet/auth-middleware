@@ -19,9 +19,9 @@ import play.mvc.Results;
 public class DPoPEnforcementAction extends Action<RequireDPoP> {
 
     @Override
-    public CompletionStage<Result> call(Http.Request req) {
+    public CompletionStage<Result> call(Http.Request request) {
 
-        Optional<Boolean> isDPoP = req.attrs().getOptional(OAuthAttrs.IS_DPOP_BOUND);
+        Optional<Boolean> isDPoP = request.attrs().getOptional(OAuthAttrs.IS_DPOP_BOUND);
         if (isDPoP.isEmpty()) {
             return CompletableFuture.completedFuture(
                     Results.unauthorized().withHeader(Http.HeaderNames.WWW_AUTHENTICATE,
@@ -36,6 +36,6 @@ public class DPoPEnforcementAction extends Action<RequireDPoP> {
                                     + "error_description=\"This endpoint requires a DPoP-bound access token\""));
         }
 
-        return delegate.call(req);
+        return delegate.call(request);
     }
 }

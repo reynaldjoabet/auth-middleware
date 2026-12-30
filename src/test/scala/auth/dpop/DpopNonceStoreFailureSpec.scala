@@ -39,7 +39,9 @@ class DpopNonceStoreFailureSpec extends DpopBaseSuite {
     val token = sign(dpopBoundClaims())
     val proof = dpopProof("GET", accountsUri.renderString, token, nonce = Some("n-1"))
     withStore(down).use(
-      _.run(dpopRequest(token, proof)).map(r => assertEquals(r.status, Status.ServiceUnavailable))
+      _.run(dpopRequest(token, proof)).map(response =>
+        assertEquals(response.status, Status.ServiceUnavailable)
+      )
     )
   }
 
@@ -47,7 +49,9 @@ class DpopNonceStoreFailureSpec extends DpopBaseSuite {
     val token = sign(dpopBoundClaims())
     val proof = dpopProof("GET", accountsUri.renderString, token)
     withStore(down).use(
-      _.run(dpopRequest(token, proof)).map(r => assertEquals(r.status, Status.ServiceUnavailable))
+      _.run(dpopRequest(token, proof)).map(response =>
+        assertEquals(response.status, Status.ServiceUnavailable)
+      )
     )
   }
 

@@ -144,21 +144,25 @@ object StoreThroughput extends IOApp {
           else UUID.randomUUID().toString
         }.flatMap(sharedStores.denylist.isRevoked(_).void),
         "spend" -> sharedStores.jtis.markUsed(UUID.randomUUID().toString, 60.seconds).void,
-        "nonce" -> dpopNonceStore.createNonce.flatMap(n => dpopNonceStore.consume(n.value)).void
+        "nonce" -> dpopNonceStore.createNonce
+          .flatMap(nonce => dpopNonceStore.consume(nonce.value))
+          .void
       )
     }
 
     for {
       // Schema first (Flyway, as the service does), then the revoked set in both stores.
       _       <- Database.pool[IO](databaseConfig).use(Database.migrate[IO](_))
-      _       <- postgres(256).use(s => revokedJtis.traverse_(revoke(s, _)))
-      _       <- redis.use(s => revokedJtis.traverse_(revoke(s, _)))
+      _       <- postgres(256).use(sharedStores => revokedJtis.traverse_(revoke(sharedStores, _)))
+      _       <- redis.use(sharedStores => revokedJtis.traverse_(revoke(sharedStores, _)))
       _       <- IO.println(s"$fibers callers, ${seconds}s per run, $rounds rounds (plus a warm-up)")
       results <- (0 to rounds).toList.flatTraverse { round =>
                    configs.flatTraverse { (name, stores, setup) =>
-                     setup *> stores.use { s =>
-                       operations(s).traverse { (op, call) =>
-                         measure(call, fibers, seconds.seconds).map(r => (round, name, op, r))
+                     setup *> stores.use { sharedStores =>
+                       operations(sharedStores).traverse { (op, call) =>
+                         measure(call, fibers, seconds.seconds).map(measurement =>
+                           (round, name, op, measurement)
+                         )
                        }
                      }
                    }
@@ -169,9 +173,10 @@ object StoreThroughput extends IOApp {
 
   private def revoke(sharedStores: SharedStores[IO], jti: String): IO[Unit] =
     sharedStores.denylist match {
-      case d: RedisTokenDenylist[IO @unchecked]                   => d.revoke(jti, 1.hour)
-      case d: PostgresStores.PostgresTokenDenylist[IO @unchecked] => d.revoke(jti, 1.hour)
-      case _                                                      => IO.unit
+      case denylist: RedisTokenDenylist[IO @unchecked]                   => denylist.revoke(jti, 1.hour)
+      case denylist: PostgresStores.PostgresTokenDenylist[IO @unchecked] =>
+        denylist.revoke(jti, 1.hour)
+      case _ => IO.unit
     }
 
   /**
@@ -233,16 +238,18 @@ object StoreThroughput extends IOApp {
       lines.waitFor()
       out.linesIterator
         .map(_.trim)
-        .filter(l => l.contains("postgres") || l.contains("redis-server"))
-        .map(l => parseCpuTime(l.takeWhile(!_.isWhitespace)))
+        .filter(processLine =>
+          processLine.contains("postgres") || processLine.contains("redis-server")
+        )
+        .map(processLine => parseCpuTime(processLine.takeWhile(!_.isWhitespace)))
         .sum
     }
 
   // [[dd-]hh:]mm:ss.cc
   private def parseCpuTime(time: String): Double = {
     val (days, rest) = time.split('-') match {
-      case Array(d, r) => (d.toDouble, r)
-      case _           => (0.0, time)
+      case Array(denylist, measurement) => (denylist.toDouble, measurement)
+      case _                            => (0.0, time)
     }
     days * 86400 + rest.split(':').foldLeft(0.0)((acc, part) => acc * 60 + part.toDouble)
   }
@@ -256,7 +263,8 @@ object StoreThroughput extends IOApp {
         op   <- List("check", "spend", "nonce")
         name <- order
       } yield {
-        val runs   = results.collect { case (_, `name`, `op`, r) => r }.sortBy(_.perSecond)
+        val runs =
+          results.collect { case (_, `name`, `op`, measurement) => measurement }.sortBy(_.perSecond)
         val median = runs(runs.size / 2)
         f"$op%-6s $name%-42s ${median.perSecond}%10.0f ${median.p50}%8.2f ${median.p99}%8.2f " +
           f"${median.clientMicrosPerOp}%8.1f ${median.serverMicrosPerOp}%8.1f ${runs.map(_.errors).sum}%7d"

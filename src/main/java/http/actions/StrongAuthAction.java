@@ -22,9 +22,9 @@ import play.mvc.Results;
 public class StrongAuthAction extends Action<RequireStrongAuth> {
 
     @Override
-    public CompletionStage<Result> call(Http.Request req) {
+    public CompletionStage<Result> call(Http.Request request) {
 
-        Optional<Principal> principal = req.attrs().getOptional(SecurityAttrs.PRINCIPAL);
+        Optional<Principal> principal = request.attrs().getOptional(SecurityAttrs.PRINCIPAL);
         if (principal.isEmpty()) {
             return CompletableFuture.completedFuture(
                     Results.unauthorized().withHeader(Http.HeaderNames.WWW_AUTHENTICATE,
@@ -32,9 +32,9 @@ public class StrongAuthAction extends Action<RequireStrongAuth> {
                                     + "@RequireOAuth2 must precede @RequireStrongAuth\""));
         }
 
-        Principal p = principal.get();
-        boolean satisfied = configuration.acr().equals(p.acr)
-                || Arrays.stream(configuration.amr()).anyMatch(p.amr::contains);
+        Principal authenticatedPrincipal = principal.get();
+        boolean satisfied = configuration.acr().equals(authenticatedPrincipal.acr)
+                || Arrays.stream(configuration.amr()).anyMatch(authenticatedPrincipal.amr::contains);
 
         if (!satisfied) {
             // RFC 9470: tell the client which acr to request; max_age=0 forces fresh auth
@@ -45,6 +45,6 @@ public class StrongAuthAction extends Action<RequireStrongAuth> {
                                     + "acr_values=\"" + configuration.acr() + "\", max_age=\"0\""));
         }
 
-        return delegate.call(req);
+        return delegate.call(request);
     }
 }

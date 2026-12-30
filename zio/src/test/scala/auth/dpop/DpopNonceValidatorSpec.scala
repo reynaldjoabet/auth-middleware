@@ -114,11 +114,13 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
         new StatelessNonces(StatelessNonces.randomKey(), List(key), lifetime = FiveMinutes)
       )
       for {
-        nonce <- oneDpopNonceValidator.createNonce.map(n => Some(n.value: String))
-        _     <- TestClock.adjust(5.minutes)
-        last  <- otherDpopNonceValidator.validateNonce(nonce)
-        _     <- TestClock.adjust(1.second)
-        late  <- otherDpopNonceValidator.validateNonce(nonce)
+        nonce <- oneDpopNonceValidator.createNonce.map(generatedNonce =>
+                   Some(generatedNonce.value: String)
+                 )
+        _    <- TestClock.adjust(5.minutes)
+        last <- otherDpopNonceValidator.validateNonce(nonce)
+        _    <- TestClock.adjust(1.second)
+        late <- otherDpopNonceValidator.validateNonce(nonce)
       } yield assertTrue(
         last == NonceValidationResult.Valid,
         late == NonceValidationResult.Invalid
@@ -130,8 +132,9 @@ object DpopNonceValidatorSpec extends ZIOSpecDefault {
       )
       for {
         // The proofs are dated with the system clock, so only the nonce ages here.
-        app     <- routes(dpopNonceValidator)
-        nonce   <- dpopNonceValidator.createNonce.map(n => Some(n.value: String))
+        app   <- routes(dpopNonceValidator)
+        nonce <-
+          dpopNonceValidator.createNonce.map(generatedNonce => Some(generatedNonce.value: String))
         _       <- TestClock.adjust(149.seconds)
         before  <- call(app, nonce)
         _       <- TestClock.adjust(1.second)
